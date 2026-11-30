@@ -10,7 +10,7 @@ local LP = Players.LocalPlayer
 -- НАСТРОЙКИ
 -- ==========================================================
 local CONFIG = {
-    Title       = "In This Planet🌍",
+    Title       = "In This World🌍",
     Size        = UDim2.fromOffset(540, 380),
     AccentColor = Color3.fromRGB(0, 170, 255),
     BgColor     = Color3.fromRGB(16, 16, 16),
@@ -54,9 +54,6 @@ local function teleportToNearest(objectName)
     
     if closestPart then
         char.HumanoidRootPart.CFrame = closestPart.CFrame + Vector3.new(0, 3, 0)
-        print("[Menu] Телепорт к ближайшему: " .. objectName)
-    else
-        warn("[Menu] Объекты '" .. objectName .. "' не найдены.")
     end
 end
 
@@ -98,13 +95,11 @@ local function toggleFly()
             bodyVelocity.Velocity = moveDir * 50
             bodyGyro.CFrame = cam.CFrame
         end)
-        print("[Menu] Fly: ON")
     else
         humanoid.PlatformStand = false
         if hrp:FindFirstChild("FlyVelocity") then hrp.FlyVelocity:Destroy() end
         if hrp:FindFirstChild("FlyGyro") then hrp.FlyGyro:Destroy() end
         if flyConnection then flyConnection:Disconnect() flyConnection = nil end
-        print("[Menu] Fly: OFF")
     end
 end
 
@@ -125,7 +120,6 @@ local function toggleNoclip()
                 end
             end
         end)
-        print("[Menu] Noclip: ON")
     else
         if noclipConnection then noclipConnection:Disconnect() noclipConnection = nil end
         local currentChar = LP.Character
@@ -136,27 +130,25 @@ local function toggleNoclip()
                 end
             end
         end
-        print("[Menu] Noclip: OFF")
     end
 end
 
 local function completeQuests()
-    print("[Menu] Начинаем Complete Quests...")
     local player = Players.LocalPlayer
     local playerGui = player:FindFirstChild("PlayerGui")
-    if not playerGui then warn("[Menu] Ошибка: PlayerGui не найден") return end
+    if not playerGui then warn("[Menu] Error: PlayerGui not found") return end
     
     local ui = playerGui:FindFirstChild("UI")
-    if not ui then warn("[Menu] Ошибка: UI не найден в PlayerGui") return end
+    if not ui then warn("[Menu] Error: UI not found in PlayerGui") return end
     
     local hud = ui:FindFirstChild("Hud")
-    if not hud then warn("[Menu] Ошибка: Hud не найден в UI") return end
+    if not hud then warn("[Menu] Error: Hud not found in UI") return end
     
     local missionTracker = hud:FindFirstChild("Mission_Tracker")
-    if not missionTracker then warn("[Menu] Ошибка: Mission_Tracker не найден в Hud") return end
+    if not missionTracker then warn("[Menu] Error: Mission_Tracker not found in Hud") return end
     
     local slider = missionTracker:FindFirstChild("Slider")
-    if not slider then warn("[Menu] Ошибка: Slider не найден в Mission_Tracker") return end
+    if not slider then warn("[Menu] Error: Slider not found in Mission_Tracker") return end
 
     local foundAny = false
 
@@ -171,37 +163,34 @@ local function completeQuests()
         if not nameLabel then return end
         
         local text = nameLabel.Text
-        print("[Menu] Текст квеста в " .. missionName .. ": '" .. text .. "'")
         
         if string.lower(text):match("dash (%d+) times") then
             foundAny = true
             
             local totalNeeded = tonumber(string.lower(text):match("dash (%d+) times")) or 10
-            
             local progressLabel = card:FindFirstChild("Progress_Label")
-            local currentDone = 0
-            
-            if progressLabel then
-                local progressText = progressLabel.Text
-                print("[Menu] Прогресс в " .. missionName .. ": '" .. progressText .. "'")
-                local doneStr = progressText:match("(%d+)/")
-                if doneStr then
-                    currentDone = tonumber(doneStr) or 0
-                end
-            else
-                print("[Menu] Progress_Label не найден, считаем что сделано 0.")
-            end
-            
-            local timesToDo = totalNeeded - currentDone
-            
-            if timesToDo <= 0 then
-                print("[Menu] Квест уже выполнен или почти выполнен (" .. currentDone .. "/" .. totalNeeded .. ").")
-                return
+            if not progressLabel then 
+                warn("[Menu] Error: Progress_Label not found") 
+                return 
             end
 
-            print("[Menu] Нужно сделать: " .. timesToDo .. " раз (всего " .. totalNeeded .. ", сделано " .. currentDone .. "). Нажимаем Q...")
-            
-            for i = 1, timesToDo do
+            -- Бесконечный цикл, пока не выполним (защита от зависания - 100 попыток)
+            local attempts = 0
+            while attempts < 100 do
+                attempts = attempts + 1
+                
+                -- Читаем актуальный прогресс
+                local progressText = progressLabel.Text
+                local doneStr = progressText:match("(%d+)/")
+                local currentDone = tonumber(doneStr) or 0
+                
+                local timesToDo = totalNeeded - currentDone
+                
+                if timesToDo <= 0 then
+                    break -- Квест выполнен
+                end
+
+                -- Нажимаем Q 1 раз
                 local VirtualInputManager = game:GetService("VirtualInputManager")
                 if VirtualInputManager then
                     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
@@ -214,10 +203,10 @@ local function completeQuests()
                         keyrelease(Enum.KeyCode.Q)
                     end
                 end
-                print("[Menu] Нажатие Q (" .. i .. "/" .. timesToDo .. ")")
-                task.wait(3.4) 
+                
+                -- Ждем обновления UI и кулдауна скилла (3.5 сек)
+                task.wait(3.5) 
             end
-            print("[Menu] Квест Dash завершен.")
         end
     end
 
@@ -226,7 +215,7 @@ local function completeQuests()
     processMission("Mission_3")
 
     if not foundAny then
-        print("[Menu] Активных квестов 'Dash X times' не найдено.")
+        warn("[Menu] No active 'Dash' quests found.")
     end
 end
 
@@ -245,12 +234,11 @@ local TABS = {
             end },
             { Name = "Get 30 coins(5 min cd)", Callback = function()
                 if coinsCooldown then
-                    warn("[Menu] Кнопка на кулдауне! Подождите.")
+                    warn("[Menu] Button is on cooldown! Please wait.")
                     return
                 end
                 
                 coinsCooldown = true
-                print("[Menu] Активирован кулдаун на 5 минут.")
                 teleportToNearest("SkyFinish")
                 task.wait(1)
                 teleportToNearest("Finish")
@@ -258,7 +246,6 @@ local TABS = {
                 task.spawn(function()
                     task.wait(300)
                     coinsCooldown = false
-                    print("[Menu] Кулдаун кнопки 'Get 30 coins' завершен.")
                 end)
             end },
             { Name = "Complete Quests", Callback = function()
@@ -387,7 +374,7 @@ closeBtn.MouseLeave:Connect(function()
     TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor, TextColor3 = CONFIG.TextColor}):Play()
 end)
 
---// Плавающая кнопка (с эмодзи планеты)
+--// Плавающая кнопка
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "FloatBtn"
 floatBtn.Size = UDim2.fromOffset(48, 48)
@@ -656,45 +643,41 @@ for i, tabInfo in ipairs(TABS) do
 
     -- Вкладка Player: поля ввода и сбросы
     if tabInfo.Name == "Player" then
-        createInput(page, "Скорость (напр. 50)", "16", function(text)
+        createInput(page, "Speed (e.g. 50)", "16", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
                 if num then
                     char.Humanoid.WalkSpeed = num
-                    print("[Menu] Скорость установлена: " .. num)
                 else
-                    warn("[Menu] Введите число!")
+                    warn("[Menu] Please enter a number!")
                 end
             end
         end)
         
-        createInput(page, "Высота прыжка (напр. 100)", "50", function(text)
+        createInput(page, "Jump Power (e.g. 100)", "50", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
                 if num then
                     char.Humanoid.JumpPower = num
-                    print("[Menu] Высота прыжка установлена: " .. num)
                 else
-                    warn("[Menu] Введите число!")
+                    warn("[Menu] Please enter a number!")
                 end
             end
         end)
         
-        createButton(page, { Name = "Сброс скорости (16)", Callback = function()
+        createButton(page, { Name = "Reset Speed (16)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.WalkSpeed = 16
-                print("[Menu] Скорость сброшена на 16")
             end
         end })
         
-        createButton(page, { Name = "Сброс прыжка (50)", Callback = function()
+        createButton(page, { Name = "Reset Jump (50)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.JumpPower = 50
-                print("[Menu] Прыжок сброшен на 50")
             end
         end })
     end
@@ -703,4 +686,3 @@ for i, tabInfo in ipairs(TABS) do
 end
 
 if #TABS > 0 then showTab(1) end
-print("[LaconicMenu] Loaded. Menu is open.")
