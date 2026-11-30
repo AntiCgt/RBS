@@ -11,7 +11,10 @@ local LP = Players.LocalPlayer
 -- ==========================================================
 local CONFIG = {
     Title       = "In This World🌍",
-    Size        = UDim2.fromOffset(540, 380),
+    -- Адаптивные размеры: доля экрана + ограничения
+    Size        = UDim2.fromScale(0.42, 0.55),
+    MinSize     = Vector2.new(320, 260),
+    MaxSize     = Vector2.new(620, 480),
     AccentColor = Color3.fromRGB(0, 170, 255),
     BgColor     = Color3.fromRGB(16, 16, 16),
     PanelColor  = Color3.fromRGB(22, 22, 22),
@@ -174,12 +177,10 @@ local function completeQuests()
                 return 
             end
 
-            -- Бесконечный цикл, пока не выполним (защита от зависания - 100 попыток)
             local attempts = 0
             while attempts < 100 do
                 attempts = attempts + 1
                 
-                -- Читаем актуальный прогресс
                 local progressText = progressLabel.Text
                 local doneStr = progressText:match("(%d+)/")
                 local currentDone = tonumber(doneStr) or 0
@@ -187,10 +188,9 @@ local function completeQuests()
                 local timesToDo = totalNeeded - currentDone
                 
                 if timesToDo <= 0 then
-                    break -- Квест выполнен
+                    break
                 end
 
-                -- Нажимаем Q 1 раз
                 local VirtualInputManager = game:GetService("VirtualInputManager")
                 if VirtualInputManager then
                     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
@@ -204,7 +204,6 @@ local function completeQuests()
                     end
                 end
                 
-                -- Ждем обновления UI и кулдауна скилла (3.5 сек)
                 task.wait(3.5) 
             end
         end
@@ -287,17 +286,23 @@ screenGui.IgnoreGuiInset = true
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = parentGui
 
---// Главный фрейм
+--// Главный фрейм (адаптивный, центрированный через AnchorPoint)
 local main = Instance.new("Frame")
 main.Name = "Main"
 main.Size = CONFIG.Size
-main.Position = UDim2.new(0.5, -CONFIG.Size.X.Offset/2, 0.5, -CONFIG.Size.Y.Offset/2)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
 main.BackgroundColor3 = CONFIG.BgColor
 main.BorderSizePixel = 0
 main.Visible = true
 main.Active = true
 main.Parent = screenGui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+local sizeConstraint = Instance.new("UISizeConstraint")
+sizeConstraint.MinSize = CONFIG.MinSize
+sizeConstraint.MaxSize = CONFIG.MaxSize
+sizeConstraint.Parent = main
 
 local stroke = Instance.new("UIStroke")
 stroke.Color = CONFIG.LineColor
@@ -378,7 +383,8 @@ end)
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "FloatBtn"
 floatBtn.Size = UDim2.fromOffset(48, 48)
-floatBtn.Position = UDim2.new(1, -64, 0, 20)
+floatBtn.AnchorPoint = Vector2.new(1, 0)
+floatBtn.Position = UDim2.new(1, -20, 0, 20)
 floatBtn.BackgroundColor3 = CONFIG.PanelColor
 floatBtn.Text = "🌍"
 floatBtn.TextColor3 = CONFIG.AccentColor
@@ -412,7 +418,7 @@ floatBtn.MouseButton1Click:Connect(function()
     floatBtn.Visible = false
 end)
 
---// Перетаскивание плавающей кнопки
+--// Перетаскивание плавающей кнопки (с учётом AnchorPoint)
 do
     local dragging, dragStart, startPos
     floatBtn.InputBegan:Connect(function(input)
@@ -433,7 +439,7 @@ do
     end)
 end
 
---// Перетаскивание главного окна
+--// Перетаскивание главного окна (AnchorPoint 0.5 — offset в пикселях)
 do
     local dragging, dragStart, startPos
     topBar.InputBegan:Connect(function(input)
@@ -454,20 +460,25 @@ do
     end)
 end
 
---// Сайдбар
+--// Сайдбар (адаптивная ширина: 28% с ограничениями)
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
-sidebar.Size = UDim2.new(0, 150, 1, -36)
+sidebar.Size = UDim2.new(0.28, 0, 1, -36)
 sidebar.Position = UDim2.new(0, 0, 0, 36)
 sidebar.BackgroundColor3 = CONFIG.SideColor
 sidebar.BorderSizePixel = 0
 sidebar.Parent = main
 
---// Контент (кнопки)
+local sidebarConstraint = Instance.new("UISizeConstraint")
+sidebarConstraint.MinSize = Vector2.new(110, 0)
+sidebarConstraint.MaxSize = Vector2.new(170, math.huge)
+sidebarConstraint.Parent = sidebar
+
+--// Контент (ширина = остаток после сайдбара)
 local content = Instance.new("ScrollingFrame")
 content.Name = "Content"
-content.Size = UDim2.new(1, -150, 1, -36)
-content.Position = UDim2.new(0, 150, 0, 36)
+content.Size = UDim2.new(1 - sidebar.Size.X.Scale, -sidebar.Size.X.Offset, 1, -36)
+content.Position = UDim2.new(sidebar.Size.X.Scale, sidebar.Size.X.Offset, 0, 36)
 content.BackgroundColor3 = CONFIG.BgColor
 content.BorderSizePixel = 0
 content.ScrollBarThickness = 3
@@ -686,3 +697,31 @@ for i, tabInfo in ipairs(TABS) do
 end
 
 if #TABS > 0 then showTab(1) end
+
+--// Автокоррекция: не вылезаем за пределы экрана при смене разрешения / повороте
+do
+    local function clampMainToViewport()
+        local vp = workspace.CurrentCamera.ViewportSize
+        local abs = main.AbsolutePosition
+        local absSize = main.AbsoluteSize
+
+        local minX = -(absSize.X * 0.5)
+        local maxX = vp.X - (absSize.X * 0.5)
+        local minY = -(absSize.Y * 0.5)
+        local maxY = vp.Y - (absSize.Y * 0.5)
+
+        local centerX = abs.X + absSize.X * 0.5
+        local centerY = abs.Y + absSize.Y * 0.5
+
+        local newX = math.clamp(centerX, minX + absSize.X * 0.5, maxX)
+        local newY = math.clamp(centerY, minY + absSize.Y * 0.5, maxY)
+
+        if newX ~= centerX or newY ~= centerY then
+            main.Position = UDim2.fromOffset(newX, newY)
+        end
+    end
+
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+        task.defer(clampMainToViewport)
+    end)
+end
