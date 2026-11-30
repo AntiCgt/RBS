@@ -10,7 +10,7 @@ local LP = Players.LocalPlayer
 -- НАСТРОЙКИ
 -- ==========================================================
 local CONFIG = {
-    Title       = "MENU",
+    Title       = "In This Planet",
     Size        = UDim2.fromOffset(540, 380),
     AccentColor = Color3.fromRGB(0, 170, 255),
     BgColor     = Color3.fromRGB(16, 16, 16),
@@ -28,7 +28,7 @@ local isFlying = false
 local isNoclip = false
 local flyConnection = nil
 local noclipConnection = nil
-local coinsCooldown = false -- Флаг блокировки кнопки
+local coinsCooldown = false
 
 -- ==========================================================
 -- ФУНКЦИИ
@@ -140,7 +140,6 @@ local function toggleNoclip()
     end
 end
 
--- Complete Quests (с подробным логированием)
 local function completeQuests()
     print("[Menu] Начинаем Complete Quests...")
     local player = Players.LocalPlayer
@@ -174,15 +173,35 @@ local function completeQuests()
         local text = nameLabel.Text
         print("[Menu] Текст квеста в " .. missionName .. ": '" .. text .. "'")
         
-        -- Используем string.lower для игнорирования регистра букв
         if string.lower(text):match("dash (%d+) times") then
             foundAny = true
-            -- Вытаскиваем число из текста
-            local count = string.lower(text):match("dash (%d+) times")
-            local times = tonumber(count) or 10
-            print("[Menu] Найден квест Dash! Выполняем " .. times .. " раз по 3.5 сек.")
             
-            for i = 1, times do
+            local totalNeeded = tonumber(string.lower(text):match("dash (%d+) times")) or 10
+            
+            local progressLabel = card:FindFirstChild("Progress_Label")
+            local currentDone = 0
+            
+            if progressLabel then
+                local progressText = progressLabel.Text
+                print("[Menu] Прогресс в " .. missionName .. ": '" .. progressText .. "'")
+                local doneStr = progressText:match("(%d+)/")
+                if doneStr then
+                    currentDone = tonumber(doneStr) or 0
+                end
+            else
+                print("[Menu] Progress_Label не найден, считаем что сделано 0.")
+            end
+            
+            local timesToDo = totalNeeded - currentDone
+            
+            if timesToDo <= 0 then
+                print("[Menu] Квест уже выполнен или почти выполнен (" .. currentDone .. "/" .. totalNeeded .. ").")
+                return
+            end
+
+            print("[Menu] Нужно сделать: " .. timesToDo .. " раз (всего " .. totalNeeded .. ", сделано " .. currentDone .. "). Нажимаем Q...")
+            
+            for i = 1, timesToDo do
                 local VirtualInputManager = game:GetService("VirtualInputManager")
                 if VirtualInputManager then
                     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
@@ -195,7 +214,7 @@ local function completeQuests()
                         keyrelease(Enum.KeyCode.Q)
                     end
                 end
-                print("[Menu] Нажатие Q (" .. i .. "/" .. times .. ")")
+                print("[Menu] Нажатие Q (" .. i .. "/" .. timesToDo .. ")")
                 task.wait(3.4) 
             end
             print("[Menu] Квест Dash завершен.")
@@ -236,7 +255,6 @@ local TABS = {
                 task.wait(1)
                 teleportToNearest("Finish")
                 
-                -- Запускаем таймер на 5 минут (300 секунд)
                 task.spawn(function()
                     task.wait(300)
                     coinsCooldown = false
@@ -369,16 +387,16 @@ closeBtn.MouseLeave:Connect(function()
     TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor, TextColor3 = CONFIG.TextColor}):Play()
 end)
 
---// Плавающая кнопка
+--// Плавающая кнопка (с эмодзи планеты)
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "FloatBtn"
 floatBtn.Size = UDim2.fromOffset(48, 48)
 floatBtn.Position = UDim2.new(1, -64, 0, 20)
 floatBtn.BackgroundColor3 = CONFIG.PanelColor
-floatBtn.Text = "M"
+floatBtn.Text = "🪐"
 floatBtn.TextColor3 = CONFIG.AccentColor
 floatBtn.Font = Enum.Font.GothamBold
-floatBtn.TextSize = 20
+floatBtn.TextSize = 24
 floatBtn.BorderSizePixel = 0
 floatBtn.AutoButtonColor = false
 floatBtn.Visible = false
@@ -638,7 +656,7 @@ for i, tabInfo in ipairs(TABS) do
 
     -- Вкладка Player: поля ввода и сбросы
     if tabInfo.Name == "Player" then
-        createInput(page, "Speed", "16", function(text)
+        createInput(page, "Скорость (напр. 50)", "16", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
@@ -651,7 +669,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end)
         
-        createInput(page, "Jump High", "50", function(text)
+        createInput(page, "Высота прыжка (напр. 100)", "50", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
@@ -664,7 +682,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end)
         
-        createButton(page, { Name = "Reset speed (16)", Callback = function()
+        createButton(page, { Name = "Сброс скорости (16)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.WalkSpeed = 16
@@ -672,7 +690,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end })
         
-        createButton(page, { Name = "Reset Jump High (50)", Callback = function()
+        createButton(page, { Name = "Сброс прыжка (50)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.JumpPower = 50
