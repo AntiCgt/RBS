@@ -6,6 +6,7 @@ local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 
 local LP = Players.LocalPlayer
+local httpRequest = request or http_request or (syn and syn.request) or (http and http.request)
 
 -- ==========================================================
 -- CONFIGURATION
@@ -47,23 +48,33 @@ local function verifyWorkInkKey(token)
     token = token:gsub("^%s+", ""):gsub("%s+$", "")
     if #token < 5 then return false end
 
+    if not httpRequest then
+        warn("[KeySystem] Экзекутор не поддерживает функцию request.")
+        return false
+    end
+
     -- ШАГ 1: Проверяем, существует ли ключ и активен ли он
     local checkUrl = string.format("https://work.ink/_api/v2/token/isValid/%s", token)
     
     local success, response = pcall(function()
-        return HttpService:GetAsync(checkUrl, false, {
-            ["User-Agent"] = "DeltaExecutor/1.0",
-            ["Accept"] = "application/json"
+        return httpRequest({
+            Url = checkUrl,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "DeltaExecutor/1.0",
+                ["Accept"] = "application/json"
+            }
         })
     end)
     
-    if not success or type(response) ~= "string" then 
+    -- Обратите внимание: request возвращает таблицу, где текст ответа лежит в поле .Body
+    if not success or type(response) ~= "table" or type(response.Body) ~= "string" then 
         warn("[KeySystem] Check request failed:", tostring(response))
         return false 
     end
 
     local ok, data = pcall(function()
-        return HttpService:JSONDecode(response)
+        return HttpService:JSONDecode(response.Body)
     end)
     
     -- Если ключ невалиден или уже удален кем-то другим - отказываем сразу
@@ -76,9 +87,13 @@ local function verifyWorkInkKey(token)
     local deleteUrl = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
     
     pcall(function()
-        HttpService:GetAsync(deleteUrl, false, {
-            ["User-Agent"] = "DeltaExecutor/1.0",
-            ["Accept"] = "application/json"
+        httpRequest({
+            Url = deleteUrl,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "DeltaExecutor/1.0",
+                ["Accept"] = "application/json"
+            }
         })
     end)
     
