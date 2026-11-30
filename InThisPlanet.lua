@@ -1,21 +1,385 @@
+--// Roblox Executor Menu | Laconic Dark UI
+--// Запуск: loadstring(game:HttpGet("URL"))() или вставить напрямую в экзекьютор
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local LP = Players.LocalPlayer
+
+-- ==========================================================
+-- НАСТРОЙКИ
+-- ==========================================================
+local CONFIG = {
+    Title       = "MENU",
+    ToggleKey   = Enum.KeyCode.RightShift,
+    Size        = UDim2.fromOffset(540, 350),
+    AccentColor = Color3.fromRGB(0, 170, 255),
+    BgColor     = Color3.fromRGB(16, 16, 16),
+    PanelColor  = Color3.fromRGB(22, 22, 22),
+    SideColor   = Color3.fromRGB(20, 20, 20),
+    TextColor   = Color3.fromRGB(235, 235, 235),
+    DimText     = Color3.fromRGB(150, 150, 150),
+    LineColor   = Color3.fromRGB(38, 38, 38),
+}
+
+-- ==========================================================
+-- ВКЛАДКИ (добавляй сюда)
+-- Каждая кнопка: { Name = "Текст", Callback = function() ... end }
+-- ==========================================================
 local TABS = {
     {
-        Name = "Farm",
+        Name = "Main",
         Buttons = {
-            { Name = "Auto Farm", Callback = function()
-                print("Включён автофарм")
+            { Name = "Print Hello", Callback = function()
+                print("Hello from menu!")
             end },
-            { Name = "Stop", Callback = function()
-                print("Стоп")
+            { Name = "Teleport Up", Callback = function()
+                local char = LP.Character
+                if char and char:FindFirstChild("HumanoidRootPart") then
+                    char.HumanoidRootPart.CFrame += Vector3.new(0, 50, 0)
+                end
             end },
         }
     },
     {
-        Name = "Visuals",
+        Name = "Player",
         Buttons = {
-            { Name = "Fullbright", Callback = function()
-                game:GetService("Lighting").Brightness = 3
+            { Name = "Reset Character", Callback = function()
+                local char = LP.Character
+                if char and char:FindFirstChild("Humanoid") then
+                    char.Humanoid.Health = 0
+                end
+            end },
+            { Name = "Walk Speed 50", Callback = function()
+                local char = LP.Character
+                if char and char:FindFirstChild("Humanoid") then
+                    char.Humanoid.WalkSpeed = 50
+                end
+            end },
+        }
+    },
+    {
+        Name = "Misc",
+        Buttons = {
+            { Name = "Info", Callback = function()
+                print("Executor Menu v1")
             end },
         }
     },
 }
+-- ==========================================================
+
+-- Удаляем старое
+local OLD = CoreGui:FindFirstChild("LaconicMenu") or LP.PlayerGui:FindFirstChild("LaconicMenu")
+if OLD then OLD:Destroy() end
+
+-- Определяем родителя
+local parentGui = (gethui and gethui()) or CoreGui
+if not pcall(function() local f = Instance.new("Folder"); f.Parent = parentGui; f:Destroy() end) then
+    parentGui = LP:WaitForChild("PlayerGui")
+end
+
+--// ================= GUI =================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "LaconicMenu"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = parentGui
+
+--// Главный фрейм
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = CONFIG.Size
+main.Position = UDim2.new(0.5, -CONFIG.Size.X.Offset/2, 0.5, -CONFIG.Size.Y.Offset/2)
+main.BackgroundColor3 = CONFIG.BgColor
+main.BorderSizePixel = 0
+main.Visible = false
+main.Active = true
+main.Parent = screenGui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = CONFIG.LineColor
+stroke.Thickness = 1
+stroke.Parent = main
+
+--// Верхняя панель
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 34)
+topBar.BackgroundColor3 = CONFIG.PanelColor
+topBar.BorderSizePixel = 0
+topBar.Parent = main
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 8)
+
+local topFix = Instance.new("Frame")
+topFix.Size = UDim2.new(1, 0, 0, 12)
+topFix.Position = UDim2.new(0, 0, 1, -12)
+topFix.BackgroundColor3 = CONFIG.PanelColor
+topFix.BorderSizePixel = 0
+topFix.Parent = topBar
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -80, 1, 0)
+title.Position = UDim2.new(0, 14, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = CONFIG.Title
+title.TextColor3 = CONFIG.TextColor
+title.Font = Enum.Font.GothamMedium
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = topBar
+
+--// Кнопка закрытия
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.fromOffset(24, 24)
+closeBtn.Position = UDim2.new(1, -32, 0.5, -12)
+closeBtn.BackgroundColor3 = CONFIG.BgColor
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = CONFIG.TextColor
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.BorderSizePixel = 0
+closeBtn.AutoButtonColor = false
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+closeBtn.MouseEnter:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(60, 30, 30), TextColor3 = Color3.fromRGB(255, 100, 100)}):Play()
+end)
+closeBtn.MouseLeave:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor, TextColor3 = CONFIG.TextColor}):Play()
+end)
+closeBtn.MouseButton1Click:Connect(function()
+    main.Visible = false
+end)
+
+--// Перетаскивание окна
+do
+    local dragging, dragStart, startPos
+    topBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = main.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+--// Сайдбар
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 150, 1, -34)
+sidebar.Position = UDim2.new(0, 0, 0, 34)
+sidebar.BackgroundColor3 = CONFIG.SideColor
+sidebar.BorderSizePixel = 0
+sidebar.Parent = main
+
+--// Контент (кнопки)
+local content = Instance.new("ScrollingFrame")
+content.Name = "Content"
+content.Size = UDim2.new(1, -150, 1, -34)
+content.Position = UDim2.new(0, 150, 0, 34)
+content.BackgroundColor3 = CONFIG.BgColor
+content.BorderSizePixel = 0
+content.ScrollBarThickness = 3
+content.ScrollBarImageColor3 = CONFIG.AccentColor
+content.CanvasSize = UDim2.new(0, 0, 0, 0)
+content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.Parent = main
+
+local contentPadding = Instance.new("UIPadding")
+contentPadding.PaddingTop = UDim.new(0, 12)
+contentPadding.PaddingLeft = UDim.new(0, 12)
+contentPadding.PaddingRight = UDim.new(0, 12)
+contentPadding.Parent = content
+
+local contentLayout = Instance.new("UIListLayout")
+contentLayout.Padding = UDim.new(0, 8)
+contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+contentLayout.Parent = content
+
+--// ================= ЛОГИКА ВКЛАДОК =================
+local tabButtons = {}
+local tabPages = {}
+
+local function createButton(parent, info)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 32)
+    btn.BackgroundColor3 = CONFIG.PanelColor
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.BorderSizePixel = 0
+    btn.Parent = parent
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+    local strokeBtn = Instance.new("UIStroke")
+    strokeBtn.Color = CONFIG.LineColor
+    strokeBtn.Thickness = 1
+    strokeBtn.Parent = btn
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -16, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = info.Name
+    lbl.TextColor3 = CONFIG.TextColor
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 13
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = btn
+
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(32, 32, 32)}):Play()
+        TweenService:Create(strokeBtn, TweenInfo.new(0.12), {Color = CONFIG.AccentColor}):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = CONFIG.PanelColor}):Play()
+        TweenService:Create(strokeBtn, TweenInfo.new(0.12), {Color = CONFIG.LineColor}):Play()
+    end)
+    btn.MouseButton1Click:Connect(function()
+        local ok, err = pcall(info.Callback or function() end)
+        if not ok then warn("[Menu] Callback error: " .. tostring(err)) end
+    end)
+    return btn
+end
+
+local function showTab(index)
+    for i, page in pairs(tabPages) do
+        page.Visible = (i == index)
+    end
+    for i, btn in pairs(tabButtons) do
+        local selected = (i == index)
+        TweenService:Create(btn, TweenInfo.new(0.12), {
+            BackgroundColor3 = selected and Color3.fromRGB(30, 30, 30) or CONFIG.SideColor,
+            TextColor3 = selected and CONFIG.TextColor or CONFIG.DimText,
+        }):Play()
+        if btn:FindFirstChild("Indicator") then
+            btn.Indicator.BackgroundTransparency = selected and 0 or 1
+        end
+    end
+end
+
+for i, tabInfo in ipairs(TABS) do
+    -- Кнопка вкладки
+    local tabBtn = Instance.new("TextButton")
+    tabBtn.Size = UDim2.new(1, -12, 0, 32)
+    tabBtn.Position = UDim2.new(0, 6, 0, 6 + (i - 1) * 36)
+    tabBtn.BackgroundColor3 = CONFIG.SideColor
+    tabBtn.Text = tabInfo.Name
+    tabBtn.TextColor3 = CONFIG.DimText
+    tabBtn.Font = Enum.Font.Gotham
+    tabBtn.TextSize = 13
+    tabBtn.BorderSizePixel = 0
+    tabBtn.AutoButtonColor = false
+    tabBtn.TextXAlignment = Enum.TextXAlignment.Left
+    tabBtn.Parent = sidebar
+    Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 5)
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.Parent = tabBtn
+
+    local indicator = Instance.new("Frame")
+    indicator.Name = "Indicator"
+    indicator.Size = UDim2.new(0, 3, 0, 16)
+    indicator.Position = UDim2.new(0, -6, 0.5, -8)
+    indicator.BackgroundColor3 = CONFIG.AccentColor
+    indicator.BorderSizePixel = 0
+    indicator.BackgroundTransparency = 1
+    indicator.Parent = tabBtn
+    Instance.new("UICorner", indicator).CornerRadius = UDim.new(1, 0)
+
+    tabBtn.MouseEnter:Connect(function()
+        if not tabPages[i].Visible then
+            TweenService:Create(tabBtn, TweenInfo.new(0.12), {TextColor3 = CONFIG.TextColor}):Play()
+        end
+    end)
+    tabBtn.MouseLeave:Connect(function()
+        if not tabPages[i].Visible then
+            TweenService:Create(tabBtn, TweenInfo.new(0.12), {TextColor3 = CONFIG.DimText}):Play()
+        end
+    end)
+    tabBtn.MouseButton1Click:Connect(function() showTab(i) end)
+
+    tabButtons[i] = tabBtn
+
+    -- Страница контента
+    local page = Instance.new("Frame")
+    page.Name = "Page_" .. tabInfo.Name
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.Parent = content
+
+    local pageLayout = Instance.new("UIListLayout")
+    pageLayout.Padding = UDim.new(0, 8)
+    pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    pageLayout.Parent = page
+
+    -- Автоматическая высота для страницы
+    local sizeConstraint = Instance.new("UISizeConstraint")
+    sizeConstraint.MinSize = Vector2.new(0, 0)
+    sizeConstraint.Parent = page
+
+    for _, b in ipairs(tabInfo.Buttons or {}) do
+        createButton(page, b)
+    end
+
+    tabPages[i] = page
+end
+
+-- Показ первой вкладки
+if #TABS > 0 then showTab(1) end
+
+--// ================= TOGGLE =================
+local function toggleMenu()
+    main.Visible = not main.Visible
+    if main.Visible then
+        main.Size = UDim2.fromOffset(CONFIG.Size.X.Offset, 0)
+        TweenService:Create(main, TweenInfo.new(0.18, Enum.EasingStyle.Quad), {Size = CONFIG.Size}):Play()
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == CONFIG.ToggleKey then
+        toggleMenu()
+    end
+end)
+
+--// Мини-индикатор "открыть меню" (правый нижний угол)
+local toggleHint = Instance.new("TextLabel")
+toggleHint.Size = UDim2.fromOffset(160, 24)
+toggleHint.Position = UDim2.new(1, -170, 1, -34)
+toggleHint.BackgroundColor3 = CONFIG.PanelColor
+toggleHint.BackgroundTransparency = 0.3
+toggleHint.Text = "Menu: " .. CONFIG.ToggleKey.Name
+toggleHint.TextColor3 = CONFIG.DimText
+toggleHint.Font = Enum.Font.Gotham
+toggleHint.TextSize = 11
+toggleHint.BorderSizePixel = 0
+toggleHint.Parent = screenGui
+Instance.new("UICorner", toggleHint).CornerRadius = UDim.new(0, 4)
+
+--// Применяем акцентный цвет ко всем индикаторам после создания
+for _, btn in pairs(tabButtons) do
+    if btn:FindFirstChild("Indicator") then
+        btn.Indicator.BackgroundColor3 = CONFIG.AccentColor
+    end
+end
+
+print("[LaconicMenu] Loaded. Toggle key: " .. CONFIG.ToggleKey.Name)
