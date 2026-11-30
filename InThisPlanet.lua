@@ -20,6 +20,35 @@ local CONFIG = {
     LineColor   = Color3.fromRGB(38, 38, 38),
 }
 
+-- функционал
+local function teleportToNearest(objectName)
+    local LP = Players.LocalPlayer
+    local char = LP.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    local closestPart = nil
+    local shortestDistance = math.huge
+    local myPos = char.HumanoidRootPart.Position
+    
+    -- Ищем ВСЕ объекты с таким именем
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj.Name == objectName and obj:IsA("BasePart") then
+            local dist = (obj.Position - myPos).Magnitude
+            if dist < shortestDistance then
+                shortestDistance = dist
+                closestPart = obj
+            end
+        end
+    end
+    
+    if closestPart then
+        char.HumanoidRootPart.CFrame = closestPart.CFrame + Vector3.new(0, 3, 0)
+        print("[Menu] Телепорт к ближайшему: " .. objectName)
+    else
+        warn("[Menu] Объекты '" .. objectName .. "' не найдены.")
+    end
+end
+
 -- ==========================================================
 -- ВКЛАДКИ (добавляй сюда)
 -- ==========================================================
@@ -35,6 +64,9 @@ local TABS = {
                 if char and char:FindFirstChild("HumanoidRootPart") then
                     char.HumanoidRootPart.CFrame += Vector3.new(0, 50, 0)
                 end
+            end },
+            { Name = "Farm Money", Callback = function()
+                teleportToNearest("SkyFinish")
             end },
         }
     },
