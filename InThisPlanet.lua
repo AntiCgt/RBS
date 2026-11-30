@@ -11,7 +11,7 @@ local LP = Players.LocalPlayer
 -- ==========================================================
 local CONFIG = {
     Title       = "MENU",
-    Size        = UDim2.fromOffset(540, 380), -- Чуть выше для новых кнопок
+    Size        = UDim2.fromOffset(540, 380),
     AccentColor = Color3.fromRGB(0, 170, 255),
     BgColor     = Color3.fromRGB(16, 16, 16),
     PanelColor  = Color3.fromRGB(22, 22, 22),
@@ -22,18 +22,18 @@ local CONFIG = {
 }
 
 -- ==========================================================
--- СОСТОЯНИЯ ФУНКЦИЙ
+-- СОСТОЯНИЯ
 -- ==========================================================
 local isFlying = false
 local isNoclip = false
 local flyConnection = nil
 local noclipConnection = nil
+local coinsCooldown = false -- Флаг блокировки кнопки
 
 -- ==========================================================
 -- ФУНКЦИИ
 -- ==========================================================
 
--- Телепорт к ближайшему объекту
 local function teleportToNearest(objectName)
     local char = LP.Character
     if not char or not char:FindFirstChild("HumanoidRootPart") then return end
@@ -60,7 +60,6 @@ local function teleportToNearest(objectName)
     end
 end
 
--- Флай
 local function toggleFly()
     isFlying = not isFlying
     local char = LP.Character
@@ -96,7 +95,7 @@ local function toggleFly()
             if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.new(0, 1, 0) end
             if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveDir -= Vector3.new(0, 1, 0) end
             
-            bodyVelocity.Velocity = moveDir * 50 -- Скорость полета
+            bodyVelocity.Velocity = moveDir * 50
             bodyGyro.CFrame = cam.CFrame
         end)
         print("[Menu] Fly: ON")
@@ -109,7 +108,6 @@ local function toggleFly()
     end
 end
 
--- Ноуклип
 local function toggleNoclip()
     isNoclip = not isNoclip
     local char = LP.Character
@@ -142,51 +140,81 @@ local function toggleNoclip()
     end
 end
 
--- Complete Quests
+-- Complete Quests (с подробным логированием)
 local function completeQuests()
+    print("[Menu] Начинаем Complete Quests...")
     local player = Players.LocalPlayer
-    local playerGui = player:WaitForChild("PlayerGui")
+    local playerGui = player:FindFirstChild("PlayerGui")
+    if not playerGui then warn("[Menu] Ошибка: PlayerGui не найден") return end
+    
     local ui = playerGui:FindFirstChild("UI")
-    if not ui then warn("[Menu] UI не найден") return end
+    if not ui then warn("[Menu] Ошибка: UI не найден в PlayerGui") return end
+    
     local hud = ui:FindFirstChild("Hud")
-    if not hud then warn("[Menu] Hud не найден") return end
+    if not hud then warn("[Menu] Ошибка: Hud не найден в UI") return end
+    
     local missionTracker = hud:FindFirstChild("Mission_Tracker")
-    if not missionTracker then warn("[Menu] Mission_Tracker не найден") return end
+    if not missionTracker then warn("[Menu] Ошибка: Mission_Tracker не найден в Hud") return end
+    
     local slider = missionTracker:FindFirstChild("Slider")
-    if not slider then warn("[Menu] Slider не найден") return end
+    if not slider then warn("[Menu] Ошибка: Slider не найден в Mission_Tracker") return end
+
+    local foundAny = false
 
     local function processMission(missionName)
         local mission = slider:FindFirstChild(missionName)
-        if not mission then return end
+        if not mission then 
+            print("[Menu] " .. missionName .. " не найден, пропускаем.")
+            return 
+        end
         local card = mission:FindFirstChild("Card")
-        if not card then return end
+        if not card then 
+            print("[Menu] Card не найден в " .. missionName)
+            return 
+        end
         local nameLabel = card:FindFirstChild("Name_Label")
-        if not nameLabel then return end
+        if not nameLabel then 
+            print("[Menu] Name_Label не найден в " .. missionName .. ".Card")
+            return 
+        end
         
         local text = nameLabel.Text
+        print("[Menu] Текст квеста в " .. missionName .. ": '" .. text .. "'")
+        
         if text:match("Dash X Times") then
-            -- Пытаемся вытащить количество X из текста (например, "Dash 5 Times")
+            foundAny = true
             local count = text:match("Dash (%d+) Times")
-            local times = tonumber(count) or 10 -- Если не нашли, делаем 10 раз по умолчанию
-            print("[Menu] Выполняем квест: " .. text .. " (" .. times .. " раз)")
+            local times = tonumber(count) or 10
+            print("[Menu] Найден квест Dash! Выполняем " .. times .. " раз по 3.5 сек.")
             
             for i = 1, times do
-                -- Симулируем нажатие Q
                 local VirtualInputManager = game:GetService("VirtualInputManager")
                 if VirtualInputManager then
                     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+                    task.wait(0.1)
                     VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+                else
+                    -- Fallback для экзекьюторов без VirtualInputManager
+                    if keypress then 
+                        keypress(Enum.KeyCode.Q) 
+                        task.wait(0.1)
+                        keyrelease(Enum.KeyCode.Q)
+                    end
                 end
-                task.wait(3.5)
+                print("[Menu] Нажатие Q (" .. i .. "/" .. times .. ")")
+                task.wait(3.4) -- 3.4 + 0.1 = 3.5 сек
             end
-            print("[Menu] Квест выполнен!")
+            print("[Menu] Квест Dash завершен.")
         end
     end
 
-    -- Проверяем все 3 миссии
     processMission("Mission_1")
     processMission("Mission_2")
     processMission("Mission_3")
+
+    if not foundAny then
+        print("[Menu] Активных квестов 'Dash X Times' не найдено.")
+    end
 end
 
 -- ==========================================================
@@ -196,9 +224,6 @@ local TABS = {
     {
         Name = "Main",
         Buttons = {
-            { Name = "Print Hello", Callback = function()
-                print("Hello from menu!")
-            end },
             { Name = "Teleport Up", Callback = function()
                 local char = LP.Character
                 if char and char:FindFirstChild("HumanoidRootPart") then
@@ -206,9 +231,23 @@ local TABS = {
                 end
             end },
             { Name = "Get 30 coins(5 min cd)", Callback = function()
+                if coinsCooldown then
+                    warn("[Menu] Кнопка на кулдауне! Подождите.")
+                    return
+                end
+                
+                coinsCooldown = true
+                print("[Menu] Активирован кулдаун на 5 минут.")
                 teleportToNearest("SkyFinish")
                 task.wait(1)
                 teleportToNearest("Finish")
+                
+                -- Запускаем таймер на 5 минут (300 секунд)
+                task.spawn(function()
+                    task.wait(300)
+                    coinsCooldown = false
+                    print("[Menu] Кулдаун кнопки 'Get 30 coins' завершен.")
+                end)
             end },
             { Name = "Complete Quests", Callback = function()
                 completeQuests()
@@ -224,17 +263,8 @@ local TABS = {
                     char.Humanoid.Health = 0
                 end
             end },
-            -- Переключатели
             { Name = "Toggle Fly", Callback = function() toggleFly() end },
             { Name = "Toggle Noclip", Callback = function() toggleNoclip() end },
-        }
-    },
-    {
-        Name = "Misc",
-        Buttons = {
-            { Name = "Info", Callback = function()
-                print("Executor Menu v2")
-            end },
         }
     },
 }
@@ -503,7 +533,6 @@ local function createButton(parent, info)
     return btn
 end
 
---// Функция для создания поля ввода (TextBox)
 local function createInput(parent, placeholder, defaultText, callback)
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(1, 0, 0, 36)
@@ -555,7 +584,6 @@ local function showTab(index)
 end
 
 for i, tabInfo in ipairs(TABS) do
-    -- Кнопка вкладки
     local tabBtn = Instance.new("TextButton")
     tabBtn.Size = UDim2.new(1, -12, 0, 36)
     tabBtn.Position = UDim2.new(0, 6, 0, 6 + (i - 1) * 42)
@@ -598,7 +626,6 @@ for i, tabInfo in ipairs(TABS) do
 
     tabButtons[i] = tabBtn
 
-    -- Страница контента
     local page = Instance.new("Frame")
     page.Name = "Page_" .. tabInfo.Name
     page.Size = UDim2.new(1, 0, 1, 0)
@@ -611,15 +638,13 @@ for i, tabInfo in ipairs(TABS) do
     pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
     pageLayout.Parent = page
 
-    -- Создаём кнопки
     for _, b in ipairs(tabInfo.Buttons or {}) do
         createButton(page, b)
     end
 
-    -- Вкладка Player: добавляем поля ввода
+    -- Вкладка Player: поля ввода и сбросы
     if tabInfo.Name == "Player" then
-        -- Поле ввода скорости
-        createInput(page, "Скорость (напр. 50)", "16", function(text)
+        createInput(page, "Speed", "16", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
@@ -632,8 +657,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end)
         
-        -- Поле ввода высоты прыжка
-        createInput(page, "Высота прыжка (напр. 100)", "50", function(text)
+        createInput(page, "Jump High", "50", function(text)
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 local num = tonumber(text)
@@ -646,8 +670,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end)
         
-        -- Кнопка сброса скорости
-        createButton(page, { Name = "Сброс скорости (16)", Callback = function()
+        createButton(page, { Name = "Reset speed (16)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.WalkSpeed = 16
@@ -655,8 +678,7 @@ for i, tabInfo in ipairs(TABS) do
             end
         end })
         
-        -- Кнопка сброса прыжка
-        createButton(page, { Name = "Сброс прыжка (50)", Callback = function()
+        createButton(page, { Name = "Reset Jump High (50)", Callback = function()
             local char = LP.Character
             if char and char:FindFirstChild("Humanoid") then
                 char.Humanoid.JumpPower = 50
@@ -668,5 +690,5 @@ for i, tabInfo in ipairs(TABS) do
     tabPages[i] = page
 end
 
--- Показ первой вкладки
 if #TABS > 0 then showTab(1) end
+print("[LaconicMenu] Loaded. Menu is open.")
