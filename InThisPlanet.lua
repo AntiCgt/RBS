@@ -47,43 +47,43 @@ local function verifyWorkInkKey(token)
     token = token:gsub("^%s+", ""):gsub("%s+$", "")
     if #token < 5 then return false end
 
-    local url = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
+    -- ШАГ 1: Проверяем, существует ли ключ и активен ли он
+    local checkUrl = string.format("https://work.ink/_api/v2/token/isValid/%s", token)
     
     local success, response = pcall(function()
-        -- СПЕЦИАЛЬНЫЙ МЕТОД ДЛЯ DELTA / SOLARA / ARCEUS
-        -- Мы добавляем заголовок User-Agent, чтобы притвориться обычным браузером
-        return HttpService:RequestAsync({
-            Url = url,
-            Method = "GET",
-            Headers = {
-                ["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                ["Accept"] = "application/json"
-            }
+        return HttpService:GetAsync(checkUrl, false, {
+            ["User-Agent"] = "DeltaExecutor/1.0",
+            ["Accept"] = "application/json"
         })
     end)
     
-    if not success then 
-        warn("[KeySystem] Request blocked by executor. Check internet or try another exec.")
+    if not success or type(response) ~= "string" then 
+        warn("[KeySystem] Check request failed:", tostring(response))
         return false 
     end
-    
-    -- RequestAsync возвращает таблицу, а не строку сразу
-    local body = response.Body 
-    
+
     local ok, data = pcall(function()
-        return HttpService:JSONDecode(body)
+        return HttpService:JSONDecode(response)
     end)
     
-    if ok and data then
-        if data.valid == true and data.deleted == false then
-            return true
-        else
-            warn("[KeySystem] Key invalid or already used.")
-            return false
-        end
+    -- Если ключ невалиден или уже удален кем-то другим - отказываем сразу
+    if not (ok and data and data.valid == true) then
+        warn("[KeySystem] Key is invalid or already used.")
+        return false
     end
+
+    -- ШАГ 2: Ключ валиден! Теперь удаляем его, чтобы нельзя было использовать повторно
+    local deleteUrl = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
     
-    return false
+    pcall(function()
+        HttpService:GetAsync(deleteUrl, false, {
+            ["User-Agent"] = "DeltaExecutor/1.0",
+            ["Accept"] = "application/json"
+        })
+    end)
+    
+    -- Возвращаем true, так как проверка прошла успешно
+    return true
 end
 
 local function teleportToNearest(objectName)
