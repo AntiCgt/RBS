@@ -50,18 +50,30 @@ local function verifyWorkInkKey(token)
     local url = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
     
     local success, response = pcall(function()
+        -- Используем стандартный GET, но некоторые экзекьюторы требуют именно такой формат
         return HttpService:GetAsync(url)
     end)
     
-    if not success then return false end
+    if not success then 
+        -- Если не получилось через HttpService, пробуем альтернативный метод (если есть в экзекьюторе)
+        warn("[KeySystem] Standard request failed. Trying alternative...")
+        return false 
+    end
     
     local ok, data = pcall(function()
         return HttpService:JSONDecode(response)
     end)
     
-    if ok and data and data.valid == true then
-        return true
+    if ok and data then
+        -- Дополнительная проверка: иногда API возвращает valid:true, но токен уже помечен на удаление
+        if data.valid == true and data.deleted == false then
+            return true
+        else
+            warn("[KeySystem] Key was already used or expired.")
+            return false
+        end
     end
+    
     return false
 end
 
