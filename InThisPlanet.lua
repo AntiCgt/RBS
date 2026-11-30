@@ -10,7 +10,7 @@ local LP = Players.LocalPlayer
 -- НАСТРОЙКИ
 -- ==========================================================
 local CONFIG = {
-    Title       = "In This Planet",
+    Title       = "In This Planet🌍",
     Size        = UDim2.fromOffset(540, 380),
     AccentColor = Color3.fromRGB(0, 170, 255),
     BgColor     = Color3.fromRGB(16, 16, 16),
@@ -393,7 +393,7 @@ floatBtn.Name = "FloatBtn"
 floatBtn.Size = UDim2.fromOffset(48, 48)
 floatBtn.Position = UDim2.new(1, -64, 0, 20)
 floatBtn.BackgroundColor3 = CONFIG.PanelColor
-floatBtn.Text = "🪐"
+floatBtn.Text = "🌍"
 floatBtn.TextColor3 = CONFIG.AccentColor
 floatBtn.Font = Enum.Font.GothamBold
 floatBtn.TextSize = 24
