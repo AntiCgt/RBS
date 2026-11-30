@@ -3,15 +3,15 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
 local LP = Players.LocalPlayer
 
 -- ==========================================================
--- НАСТРОЙКИ
+-- CONFIGURATION
 -- ==========================================================
 local CONFIG = {
     Title       = "In This World🌍",
-    -- Адаптивные размеры: доля экрана + ограничения
     Size        = UDim2.fromScale(0.42, 0.55),
     MinSize     = Vector2.new(320, 260),
     MaxSize     = Vector2.new(620, 480),
@@ -24,8 +24,14 @@ local CONFIG = {
     LineColor   = Color3.fromRGB(38, 38, 38),
 }
 
+-- KEY SYSTEM CONFIG
+local KEY_CONFIG = {
+    WorkInkLink = "https://work.ink/3cSH/inthisworld", 
+    SaveFile = "InThisWorld_Key.txt"
+}
+
 -- ==========================================================
--- СОСТОЯНИЯ
+-- STATES
 -- ==========================================================
 local isFlying = false
 local isNoclip = false
@@ -34,8 +40,30 @@ local noclipConnection = nil
 local coinsCooldown = false
 
 -- ==========================================================
--- ФУНКЦИИ
+-- FUNCTIONS
 -- ==========================================================
+
+local function verifyWorkInkKey(token)
+    token = token:gsub("^%s+", ""):gsub("%s+$", "")
+    if #token < 5 then return false end
+
+    local url = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
+    
+    local success, response = pcall(function()
+        return HttpService:GetAsync(url)
+    end)
+    
+    if not success then return false end
+    
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(response)
+    end)
+    
+    if ok and data and data.valid == true then
+        return true
+    end
+    return false
+end
 
 local function teleportToNearest(objectName)
     local char = LP.Character
@@ -219,7 +247,7 @@ local function completeQuests()
 end
 
 -- ==========================================================
--- ВКЛАДКИ
+-- TABS DATA
 -- ==========================================================
 local TABS = {
     {
@@ -266,19 +294,18 @@ local TABS = {
         }
     },
 }
--- ==========================================================
 
--- Удаляем старое
+-- ==========================================================
+-- GUI CREATION
+-- ==========================================================
 local OLD = CoreGui:FindFirstChild("LaconicMenu") or LP.PlayerGui:FindFirstChild("LaconicMenu")
 if OLD then OLD:Destroy() end
 
--- Определяем родителя
 local parentGui = (gethui and gethui()) or CoreGui
 if not pcall(function() local f = Instance.new("Folder"); f.Parent = parentGui; f:Destroy() end) then
     parentGui = LP:WaitForChild("PlayerGui")
 end
 
---// ================= GUI =================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "LaconicMenu"
 screenGui.ResetOnSpawn = false
@@ -286,7 +313,6 @@ screenGui.IgnoreGuiInset = true
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = parentGui
 
---// Главный фрейм (адаптивный, центрированный через AnchorPoint)
 local main = Instance.new("Frame")
 main.Name = "Main"
 main.Size = CONFIG.Size
@@ -294,7 +320,7 @@ main.AnchorPoint = Vector2.new(0.5, 0.5)
 main.Position = UDim2.fromScale(0.5, 0.5)
 main.BackgroundColor3 = CONFIG.BgColor
 main.BorderSizePixel = 0
-main.Visible = true
+main.Visible = false -- HIDDEN BY DEFAULT UNTIL KEY IS ENTERED
 main.Active = true
 main.Parent = screenGui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
@@ -309,7 +335,6 @@ stroke.Color = CONFIG.LineColor
 stroke.Thickness = 1
 stroke.Parent = main
 
---// Верхняя панель
 local topBar = Instance.new("Frame")
 topBar.Name = "TopBar"
 topBar.Size = UDim2.new(1, 0, 0, 36)
@@ -336,7 +361,6 @@ title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = topBar
 
---// Кнопка свернуть
 local minimizeBtn = Instance.new("TextButton")
 minimizeBtn.Size = UDim2.fromOffset(32, 32)
 minimizeBtn.Position = UDim2.new(1, -76, 0.5, -16)
@@ -358,7 +382,6 @@ minimizeBtn.MouseLeave:Connect(function()
     TweenService:Create(minimizeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor}):Play()
 end)
 
---// Кнопка закрытия
 local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.fromOffset(32, 32)
 closeBtn.Position = UDim2.new(1, -40, 0.5, -16)
@@ -379,7 +402,6 @@ closeBtn.MouseLeave:Connect(function()
     TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor, TextColor3 = CONFIG.TextColor}):Play()
 end)
 
---// Плавающая кнопка
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "FloatBtn"
 floatBtn.Size = UDim2.fromOffset(48, 48)
@@ -401,24 +423,20 @@ floatStroke.Color = CONFIG.LineColor
 floatStroke.Thickness = 1
 floatStroke.Parent = floatBtn
 
---// Логика сворачивания
 minimizeBtn.MouseButton1Click:Connect(function()
     main.Visible = false
     floatBtn.Visible = true
 end)
 
---// Логика закрытия
 closeBtn.MouseButton1Click:Connect(function()
     screenGui:Destroy()
 end)
 
---// Логика открытия из плавающей кнопки
 floatBtn.MouseButton1Click:Connect(function()
     main.Visible = true
     floatBtn.Visible = false
 end)
 
---// Перетаскивание плавающей кнопки (с учётом AnchorPoint)
 do
     local dragging, dragStart, startPos
     floatBtn.InputBegan:Connect(function(input)
@@ -439,7 +457,6 @@ do
     end)
 end
 
---// Перетаскивание главного окна (AnchorPoint 0.5 — offset в пикселях)
 do
     local dragging, dragStart, startPos
     topBar.InputBegan:Connect(function(input)
@@ -460,7 +477,6 @@ do
     end)
 end
 
---// Сайдбар (адаптивная ширина: 28% с ограничениями)
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
 sidebar.Size = UDim2.new(0.28, 0, 1, -36)
@@ -474,7 +490,6 @@ sidebarConstraint.MinSize = Vector2.new(110, 0)
 sidebarConstraint.MaxSize = Vector2.new(170, math.huge)
 sidebarConstraint.Parent = sidebar
 
---// Контент (ширина = остаток после сайдбара)
 local content = Instance.new("ScrollingFrame")
 content.Name = "Content"
 content.Size = UDim2.new(1 - sidebar.Size.X.Scale, -sidebar.Size.X.Offset, 1, -36)
@@ -498,7 +513,6 @@ contentLayout.Padding = UDim.new(0, 8)
 contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
 contentLayout.Parent = content
 
---// ================= ЛОГИКА ВКЛАДОК =================
 local tabButtons = {}
 local tabPages = {}
 
@@ -652,7 +666,6 @@ for i, tabInfo in ipairs(TABS) do
         createButton(page, b)
     end
 
-    -- Вкладка Player: поля ввода и сбросы
     if tabInfo.Name == "Player" then
         createInput(page, "Speed (e.g. 50)", "16", function(text)
             local char = LP.Character
@@ -698,7 +711,6 @@ end
 
 if #TABS > 0 then showTab(1) end
 
---// Автокоррекция: не вылезаем за пределы экрана при смене разрешения / повороте
 do
     local function clampMainToViewport()
         local vp = workspace.CurrentCamera.ViewportSize
@@ -725,3 +737,194 @@ do
         task.defer(clampMainToViewport)
     end)
 end
+
+-- ==========================================================
+-- WORK.INK KEY SYSTEM UI
+-- ==========================================================
+local keyOverlay = Instance.new("Frame")
+keyOverlay.Name = "KeyOverlay"
+keyOverlay.Size = UDim2.fromScale(1, 1)
+keyOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+keyOverlay.BackgroundTransparency = 0.7
+keyOverlay.ZIndex = 100
+keyOverlay.Parent = screenGui
+
+local keyBox = Instance.new("Frame")
+keyBox.Name = "KeyBox"
+keyBox.Size = UDim2.fromOffset(380, 280)
+keyBox.Position = UDim2.fromScale(0.5, 0.5)
+keyBox.AnchorPoint = Vector2.new(0.5, 0.5)
+keyBox.BackgroundColor3 = CONFIG.BgColor
+keyBox.BorderSizePixel = 0
+keyBox.ZIndex = 101
+keyBox.Parent = keyOverlay
+Instance.new("UICorner", keyBox).CornerRadius = UDim.new(0, 8)
+
+local kbStroke = Instance.new("UIStroke")
+kbStroke.Color = CONFIG.AccentColor
+kbStroke.Thickness = 2
+kbStroke.Parent = keyBox
+
+local kbTitle = Instance.new("TextLabel")
+kbTitle.Size = UDim2.new(1, 0, 0, 40)
+kbTitle.BackgroundTransparency = 1
+kbTitle.Text = "🔐 Access Required"
+kbTitle.TextColor3 = CONFIG.TextColor
+kbTitle.Font = Enum.Font.GothamBold
+kbTitle.TextSize = 18
+kbTitle.ZIndex = 101
+kbTitle.Parent = keyBox
+
+local kbInstr = Instance.new("TextLabel")
+kbInstr.Size = UDim2.new(1, -20, 0, 50)
+kbInstr.Position = UDim2.new(0, 10, 0, 45)
+kbInstr.BackgroundTransparency = 1
+kbInstr.Text = "Please complete the verification below to unlock the menu."
+kbInstr.TextColor3 = CONFIG.DimText
+kbInstr.Font = Enum.Font.Gotham
+kbInstr.TextSize = 12
+kbInstr.TextWrapped = true
+kbInstr.ZIndex = 101
+kbInstr.Parent = keyBox
+
+local copyLinkBtn = Instance.new("TextButton")
+copyLinkBtn.Size = UDim2.new(1, -20, 0, 36)
+copyLinkBtn.Position = UDim2.new(0, 10, 0, 95)
+copyLinkBtn.BackgroundColor3 = CONFIG.PanelColor
+copyLinkBtn.Text = "📋 Copy Verification Link"
+copyLinkBtn.TextColor3 = CONFIG.AccentColor
+copyLinkBtn.Font = Enum.Font.GothamMedium
+copyLinkBtn.TextSize = 13
+copyLinkBtn.BorderSizePixel = 0
+copyLinkBtn.ZIndex = 101
+copyLinkBtn.Parent = keyBox
+Instance.new("UICorner", copyLinkBtn).CornerRadius = UDim.new(0, 4)
+
+copyLinkBtn.MouseEnter:Connect(function()
+    TweenService:Create(copyLinkBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(32, 32, 32)}):Play()
+end)
+copyLinkBtn.MouseLeave:Connect(function()
+    TweenService:Create(copyLinkBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.PanelColor}):Play()
+end)
+
+copyLinkBtn.MouseButton1Click:Connect(function()
+    if setclipboard then
+        setclipboard(KEY_CONFIG.WorkInkLink)
+        kbInstr.Text = "✅ Link copied! Complete the steps and paste your key below."
+        kbInstr.TextColor3 = Color3.fromRGB(100, 255, 100)
+        task.wait(3)
+        kbInstr.Text = "Please complete the verification below to unlock the menu."
+        kbInstr.TextColor3 = CONFIG.DimText
+    else
+        kbInstr.Text = "⚠️ Clipboard not supported. Link: " .. KEY_CONFIG.WorkInkLink
+    end
+end)
+
+local keyInput = Instance.new("TextBox")
+keyInput.Size = UDim2.new(1, -20, 0, 40)
+keyInput.Position = UDim2.new(0, 10, 0, 140)
+keyInput.BackgroundColor3 = CONFIG.PanelColor
+keyInput.Text = ""
+keyInput.PlaceholderText = "Paste your key here..."
+keyInput.PlaceholderColor3 = CONFIG.DimText
+keyInput.TextColor3 = CONFIG.TextColor
+keyInput.Font = Enum.Font.GothamMedium
+keyInput.TextSize = 14
+keyInput.BorderSizePixel = 0
+keyInput.ZIndex = 101
+keyInput.ClearTextOnFocus = false
+keyInput.Parent = keyBox
+Instance.new("UICorner", keyInput).CornerRadius = UDim.new(0, 4)
+
+local kiStroke = Instance.new("UIStroke")
+kiStroke.Color = CONFIG.LineColor
+kiStroke.Thickness = 1
+kiStroke.Parent = keyInput
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 20)
+statusLabel.Position = UDim2.new(0, 10, 0, 185)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = ""
+statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 12
+statusLabel.ZIndex = 101
+statusLabel.Parent = keyBox
+
+local activateBtn = Instance.new("TextButton")
+activateBtn.Size = UDim2.new(1, -20, 0, 40)
+activateBtn.Position = UDim2.new(0, 10, 0, 210)
+activateBtn.BackgroundColor3 = CONFIG.AccentColor
+activateBtn.Text = "Unlock Menu"
+activateBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+activateBtn.Font = Enum.Font.GothamBold
+activateBtn.TextSize = 14
+activateBtn.BorderSizePixel = 0
+activateBtn.ZIndex = 101
+activateBtn.Parent = keyBox
+Instance.new("UICorner", activateBtn).CornerRadius = UDim.new(0, 4)
+
+activateBtn.MouseEnter:Connect(function()
+    if activateBtn.Interactable ~= false then
+        TweenService:Create(activateBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(0, 190, 255)}):Play()
+    end
+end)
+activateBtn.MouseLeave:Connect(function()
+    if activateBtn.Interactable ~= false then
+        TweenService:Create(activateBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.AccentColor}):Play()
+    end
+end)
+
+activateBtn.MouseButton1Click:Connect(function()
+    local enteredKey = keyInput.Text
+    if #enteredKey < 5 then
+        statusLabel.Text = "⚠️ Invalid key format."
+        return
+    end
+    
+    statusLabel.Text = "⏳ Verifying with server..."
+    statusLabel.TextColor3 = CONFIG.TextColor
+    activateBtn.Text = "Checking..."
+    activateBtn.Interactable = false
+
+    task.spawn(function()
+        local isValid = verifyWorkInkKey(enteredKey)
+        
+        if isValid then
+            statusLabel.Text = "✅ Success! Key accepted."
+            statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+            task.wait(0.8)
+            
+            if writefile then
+                pcall(function() writefile(KEY_CONFIG.SaveFile, enteredKey) end)
+            end
+            
+            keyOverlay:Destroy()
+            main.Visible = true
+        else
+            statusLabel.Text = "❌ Key invalid, expired, or already used."
+            statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            activateBtn.Text = "Unlock Menu"
+            activateBtn.Interactable = true
+        end
+    end)
+end)
+
+local function checkSavedKey()
+    if readfile and isfile then
+        if isfile(KEY_CONFIG.SaveFile) then
+            local savedKey = readfile(KEY_CONFIG.SaveFile)
+            if verifyWorkInkKey(savedKey) then
+                keyOverlay:Destroy()
+                main.Visible = true
+                return
+            else
+                pcall(function() delfile(KEY_CONFIG.SaveFile) end)
+            end
+        end
+    end
+    main.Visible = false
+end
+
+checkSavedKey()
