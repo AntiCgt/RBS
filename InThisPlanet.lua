@@ -163,27 +163,22 @@ local function completeQuests()
 
     local function processMission(missionName)
         local mission = slider:FindFirstChild(missionName)
-        if not mission then 
-            print("[Menu] " .. missionName .. " не найден, пропускаем.")
-            return 
-        end
+        if not mission then return end
+        
         local card = mission:FindFirstChild("Card")
-        if not card then 
-            print("[Menu] Card не найден в " .. missionName)
-            return 
-        end
+        if not card then return end
+        
         local nameLabel = card:FindFirstChild("Name_Label")
-        if not nameLabel then 
-            print("[Menu] Name_Label не найден в " .. missionName .. ".Card")
-            return 
-        end
+        if not nameLabel then return end
         
         local text = nameLabel.Text
         print("[Menu] Текст квеста в " .. missionName .. ": '" .. text .. "'")
         
-        if text:match("Dash X Times") then
+        -- Используем string.lower для игнорирования регистра букв
+        if string.lower(text):match("dash (%d+) times") then
             foundAny = true
-            local count = text:match("Dash (%d+) Times")
+            -- Вытаскиваем число из текста
+            local count = string.lower(text):match("dash (%d+) times")
             local times = tonumber(count) or 10
             print("[Menu] Найден квест Dash! Выполняем " .. times .. " раз по 3.5 сек.")
             
@@ -194,7 +189,6 @@ local function completeQuests()
                     task.wait(0.1)
                     VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
                 else
-                    -- Fallback для экзекьюторов без VirtualInputManager
                     if keypress then 
                         keypress(Enum.KeyCode.Q) 
                         task.wait(0.1)
@@ -202,7 +196,7 @@ local function completeQuests()
                     end
                 end
                 print("[Menu] Нажатие Q (" .. i .. "/" .. times .. ")")
-                task.wait(3.4) -- 3.4 + 0.1 = 3.5 сек
+                task.wait(3.4) 
             end
             print("[Menu] Квест Dash завершен.")
         end
@@ -213,7 +207,7 @@ local function completeQuests()
     processMission("Mission_3")
 
     if not foundAny then
-        print("[Menu] Активных квестов 'Dash X Times' не найдено.")
+        print("[Menu] Активных квестов 'Dash X times' не найдено.")
     end
 end
 
