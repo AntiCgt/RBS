@@ -50,26 +50,35 @@ local function verifyWorkInkKey(token)
     local url = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
     
     local success, response = pcall(function()
-        -- Используем стандартный GET, но некоторые экзекьюторы требуют именно такой формат
-        return HttpService:GetAsync(url)
+        -- СПЕЦИАЛЬНЫЙ МЕТОД ДЛЯ DELTA / SOLARA / ARCEUS
+        -- Мы добавляем заголовок User-Agent, чтобы притвориться обычным браузером
+        return HttpService:RequestAsync({
+            Url = url,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                ["Accept"] = "application/json"
+            }
+        })
     end)
     
     if not success then 
-        -- Если не получилось через HttpService, пробуем альтернативный метод (если есть в экзекьюторе)
-        warn("[KeySystem] Standard request failed. Trying alternative...")
+        warn("[KeySystem] Request blocked by executor. Check internet or try another exec.")
         return false 
     end
     
+    -- RequestAsync возвращает таблицу, а не строку сразу
+    local body = response.Body 
+    
     local ok, data = pcall(function()
-        return HttpService:JSONDecode(response)
+        return HttpService:JSONDecode(body)
     end)
     
     if ok and data then
-        -- Дополнительная проверка: иногда API возвращает valid:true, но токен уже помечен на удаление
         if data.valid == true and data.deleted == false then
             return true
         else
-            warn("[KeySystem] Key was already used or expired.")
+            warn("[KeySystem] Key invalid or already used.")
             return false
         end
     end
