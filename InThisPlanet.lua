@@ -904,23 +904,30 @@ activateBtn.MouseButton1Click:Connect(function()
         return
     end
     
+    -- Блокируем кнопку во время проверки
     statusLabel.Text = "⏳ Verifying with server..."
     statusLabel.TextColor3 = CONFIG.TextColor
     activateBtn.Text = "Checking..."
     activateBtn.Interactable = false
 
+    -- ВАЖНО: Запускаем проверку в отдельном потоке!
     task.spawn(function()
         local isValid = verifyWorkInkKey(enteredKey)
+        
+        -- Возвращаем управление в основной поток для обновления GUI
+        task.wait() 
         
         if isValid then
             statusLabel.Text = "✅ Success! Key accepted."
             statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
             task.wait(0.8)
             
+            -- Сохраняем ключ (опционально)
             if writefile then
                 pcall(function() writefile(KEY_CONFIG.SaveFile, enteredKey) end)
             end
             
+            -- Открываем меню
             keyOverlay:Destroy()
             main.Visible = true
         else
