@@ -67,6 +67,8 @@ local TABS = {
             end },
             { Name = "Farm Money", Callback = function()
                 teleportToNearest("SkyFinish")
+                task.wait(1)
+                teleportToNearest("Finish")
             end },
         }
     },
