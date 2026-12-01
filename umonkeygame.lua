@@ -38,6 +38,13 @@ local BLUE_ESP_COLOR = Color3.fromRGB(0, 170, 255)
 local ESP_FILL_TRANSPARENCY = 0.7
 local ESP_OUTLINE_TRANSPARENCY = 0
 
+-- KILL CONFIG
+local FOLLOW_OFFSET = CFrame.new(0, 0, 3)
+local FOLLOW_TIMEOUT = 8
+local GRAB_ATTEMPT_INTERVAL = 0.15
+local LMB_SPAM_DURATION = 5
+local LMB_SPAM_INTERVAL = 0.06
+
 -- ==========================================================
 -- STATES
 -- ==========================================================
@@ -47,6 +54,7 @@ local espEnabled = false
 local espHighlights = {}   -- [Player] = Highlight
 local espLoopThread = nil
 local espConnections = {}
+local isKilling = false
 local isSpammingLMB = false
 
 -- ==========================================================
@@ -292,14 +300,33 @@ Players.PlayerRemoving:Connect(function(p)
 end)
 
 -- ==========================================================
--- KILL: телепорт к ближайшему Alive + поворот камеры + эмуляция "C" + 5s LMB
+-- KILL: следование за ближайшим Alive до нажатия C + 5s спам ЛКМ
 -- ==========================================================
 local function pressKeyC()
+    local ok = false
     pcall(function()
         VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
-        task.wait(0.05)
+        task.wait(0.04)
         VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+        ok = true
     end)
+    return ok
+end
+
+local function fireGrabRemote(lookVector)
+    local rs = game:GetService("ReplicatedStorage")
+    local killRemote = rs:FindFirstChild("Remotes") and rs.Remotes:FindFirstChild("Kill")
+    if killRemote then
+        pcall(function()
+            killRemote:FireServer({
+                Kind = "Grab",
+                Press = true,
+                Dir = lookVector
+            })
+        end)
+        return true
+    end
+    return false
 end
 
 local function clickLMBOnce()
@@ -307,9 +334,12 @@ local function clickLMBOnce()
     local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
     local x, y = vp.X * 0.5, vp.Y * 0.5
 
+    if type(mouse1click) == "function" then
+        pcall(mouse1click)
+    end
+
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-        task.wait(0.04)
         VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
     end)
 end
@@ -319,29 +349,20 @@ local function spamLMBForDuration(duration)
     isSpammingLMB = true
     task.spawn(function()
         local endTime = os.clock() + duration
+        local lastClick = 0
         while os.clock() < endTime do
-            clickLMBOnce()
-            task.wait(0.08)
+            local now = os.clock()
+            if now - lastClick >= LMB_SPAM_INTERVAL then
+                lastClick = now
+                clickLMBOnce()
+            end
+            RunService.Heartbeat:Wait()
         end
         isSpammingLMB = false
     end)
 end
 
-local function killNearestPlayer()
-    local char = LP.Character
-    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
-
-    -- Проверка: локальный игрок должен быть Monster
-    if LP:GetAttribute("Status") ~= "Monster" then
-        warn("[Kill] You must have Status='Monster'. Current: " .. tostring(LP:GetAttribute("Status")))
-        return
-    end
-
-    local myHRP = char.HumanoidRootPart
-    local myPos = myHRP.Position
-    local cam = workspace.CurrentCamera
-
-    -- Ищем ближайшего Alive
+local function findNearestAlivePlayer(fromPos)
     local closestPlayer, shortestDistance = nil, math.huge
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LP
@@ -349,54 +370,122 @@ local function killNearestPlayer()
             and player.Character:FindFirstChild("HumanoidRootPart")
             and player:GetAttribute("Status") == "Alive"
         then
-            local d = (player.Character.HumanoidRootPart.Position - myPos).Magnitude
-            if d < shortestDistance then
-                shortestDistance = d
-                closestPlayer = player
+            local hum = player.Character:FindFirstChildOfClass("Humanoid")
+            if not hum or hum.Health > 0 then
+                local d = (player.Character.HumanoidRootPart.Position - fromPos).Magnitude
+                if d < shortestDistance then
+                    shortestDistance = d
+                    closestPlayer = player
+                end
             end
         end
     end
+    return closestPlayer
+end
 
-    if not closestPlayer then
+local function killNearestPlayer()
+    if isKilling then return end
+
+    local char = LP.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+
+    if LP:GetAttribute("Status") ~= "Monster" then
+        warn("[Kill] You must have Status='Monster'. Current: " .. tostring(LP:GetAttribute("Status")))
+        return
+    end
+
+    local initialTarget = findNearestAlivePlayer(char.HumanoidRootPart.Position)
+    if not initialTarget then
         warn("[Kill] No alive players found.")
         return
     end
 
-    local targetHRP = closestPlayer.Character.HumanoidRootPart
+    isKilling = true
 
-    -- 1) Телепорт к цели (чуть позади)
-    myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
+    task.spawn(function()
+        local grabbed = false
+        local lastLookVector = Vector3.zero
+        local startTime = os.clock()
+        local lastAttemptTime = 0
+        local followConn
 
-    -- 2) Поворот камеры и персонажа на цель
-    local targetPos = targetHRP.Position
-    local myNewPos = myHRP.Position
-    local lookAt = CFrame.new(myNewPos, targetPos)
+        followConn = RunService.RenderStepped:Connect(function()
+            if grabbed or (os.clock() - startTime) >= FOLLOW_TIMEOUT then
+                return
+            end
 
-    cam.CFrame = lookAt
-    myHRP.CFrame = lookAt
+            if LP:GetAttribute("Status") ~= "Monster" then
+                return
+            end
 
-    local lookVector = (targetPos - myNewPos).Unit
+            local myChar = LP.Character
+            local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            if not myHRP then return end
 
-    -- 3) Эмуляция C (захват)
-    task.wait(0.1)
-    pressKeyC()
+            local target = initialTarget
+            local targetChar = target and target.Character
+            local targetHRP = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+            local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
 
-    -- 4) Дополнительно шлём ивент (если есть)
-    local rs = game:GetService("ReplicatedStorage")
-    local killRemote = rs:FindFirstChild("Remotes") and rs.Remotes:FindFirstChild("Kill")
-    if killRemote then
-        killRemote:FireServer({
-            Kind = "Grab",
-            Press = true,
-            Dir = lookVector
-        })
-        print("[Kill] Fired event at " .. closestPlayer.Name)
-    else
-        warn("[Kill] Remote 'Kill' not found in ReplicatedStorage.Remotes")
-    end
+            if not target or target:GetAttribute("Status") ~= "Alive" or not targetHRP or (targetHum and targetHum.Health <= 0) then
+                target = findNearestAlivePlayer(myHRP.Position)
+                initialTarget = target
+                targetChar = target and target.Character
+                targetHRP = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+            end
 
-    -- 5) После захвата кликаем ЛКМ по экрану в течение 5 секунд
-    spamLMBForDuration(5)
+            if not targetHRP then return end
+
+            -- Следуем за целью и держим камеру и персонажа направленными на неё
+            local followCF = targetHRP.CFrame * FOLLOW_OFFSET
+            myHRP.AssemblyLinearVelocity = Vector3.zero
+            myHRP.AssemblyAngularVelocity = Vector3.zero
+            myHRP.CFrame = followCF
+
+            local targetPos = targetHRP.Position
+            local myNewPos = myHRP.Position
+            local lookAt = CFrame.new(myNewPos, targetPos)
+            myHRP.CFrame = lookAt
+
+            local cam = workspace.CurrentCamera
+            if cam then
+                cam.CFrame = lookAt
+            end
+
+            local delta = targetPos - myNewPos
+            if delta.Magnitude > 0.001 then
+                lastLookVector = delta.Unit
+            end
+
+            -- Пытаемся нажать C, пока не сработает захват
+            if (os.clock() - lastAttemptTime) >= GRAB_ATTEMPT_INTERVAL then
+                lastAttemptTime = os.clock()
+                local cPressed = pressKeyC()
+                fireGrabRemote(lastLookVector)
+                if cPressed then
+                    grabbed = true
+                    print("[Kill] Pressed C and grabbed " .. target.Name)
+                end
+            end
+        end)
+
+        while not grabbed and (os.clock() - startTime) < FOLLOW_TIMEOUT do
+            task.wait(0.05)
+        end
+
+        if followConn then
+            followConn:Disconnect()
+            followConn = nil
+        end
+
+        isKilling = false
+
+        if grabbed then
+            spamLMBForDuration(LMB_SPAM_DURATION)
+        else
+            warn("[Kill] Timed out before C was pressed.")
+        end
+    end)
 end
 
 -- ==========================================================
@@ -494,6 +583,8 @@ closeBtn.AutoButtonColor = false
 closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
 closeBtn.MouseButton1Click:Connect(function()
+    isKilling = false
+    isSpammingLMB = false
     setESPEnabled(false)
     screenGui:Destroy()
 end)
