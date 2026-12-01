@@ -33,7 +33,8 @@ local KEY_CONFIG = {
 }
 
 -- ESP CONFIG
-local ESP_COLOR = Color3.fromRGB(255, 60, 60)
+local RED_ESP_COLOR = Color3.fromRGB(255, 60, 60)
+local BLUE_ESP_COLOR = Color3.fromRGB(0, 170, 255)
 local ESP_FILL_TRANSPARENCY = 0.7
 local ESP_OUTLINE_TRANSPARENCY = 0
 
@@ -42,8 +43,11 @@ local ESP_OUTLINE_TRANSPARENCY = 0
 -- ==========================================================
 local isFlying = false
 local flyConnection = nil
+local espEnabled = false
 local espHighlights = {}   -- [Player] = Highlight
 local espLoopThread = nil
+local espConnections = {}
+local isSpammingLMB = false
 
 -- ==========================================================
 -- FUNCTIONS
@@ -151,30 +155,8 @@ local function toggleFly()
 end
 
 -- ==========================================================
--- ESP: подсветка игроков со Status="Alive" сквозь стены
+-- ESP: кнопка переключения + подсветка по статусам
 -- ==========================================================
-local function createESP(player)
-    if player == LP then return end
-    local char = player.Character
-    if not char then return end
-
-    if espHighlights[player] then
-        espHighlights[player]:Destroy()
-        espHighlights[player] = nil
-    end
-
-    local hl = Instance.new("Highlight")
-    hl.Name = "AliveESP"
-    hl.FillColor = ESP_COLOR
-    hl.FillTransparency = ESP_FILL_TRANSPARENCY
-    hl.OutlineColor = ESP_COLOR
-    hl.OutlineTransparency = ESP_OUTLINE_TRANSPARENCY
-    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop  -- сквозь стены
-    hl.Adornee = char
-    hl.Parent = char
-    espHighlights[player] = hl
-end
-
 local function removeESP(player)
     if espHighlights[player] then
         espHighlights[player]:Destroy()
@@ -182,57 +164,166 @@ local function removeESP(player)
     end
 end
 
+local function clearAllESP()
+    for player in pairs(espHighlights) do
+        removeESP(player)
+    end
+end
+
+local function getTargetESPColorForPlayer(player)
+    local myStatus = LP:GetAttribute("Status")
+    local targetStatus = player:GetAttribute("Status")
+
+    if myStatus == "Alive" and targetStatus == "Monster" then
+        return RED_ESP_COLOR
+    elseif myStatus == "Monster" and targetStatus == "Alive" then
+        return BLUE_ESP_COLOR
+    end
+    return nil
+end
+
+local function createOrUpdateESP(player, color)
+    if player == LP then return end
+    local char = player.Character
+    if not char then
+        removeESP(player)
+        return
+    end
+
+    local hl = espHighlights[player]
+    if not hl or not hl.Parent or hl.Adornee ~= char then
+        removeESP(player)
+        hl = Instance.new("Highlight")
+        hl.Name = "RoleESP"
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Adornee = char
+        hl.Parent = char
+        espHighlights[player] = hl
+    end
+
+    hl.FillColor = color
+    hl.FillTransparency = ESP_FILL_TRANSPARENCY
+    hl.OutlineColor = color
+    hl.OutlineTransparency = ESP_OUTLINE_TRANSPARENCY
+end
+
 local function refreshESP()
+    if not espEnabled then
+        clearAllESP()
+        return
+    end
+
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LP and player:GetAttribute("Status") == "Alive" then
-            -- Если хайлайт уже есть, но персонаж сменился — пересоздаём
-            local existing = espHighlights[player]
-            local char = player.Character
-            if not existing or not existing.Parent or existing.Adornee ~= char then
-                createESP(player)
+        if player ~= LP then
+            local color = getTargetESPColorForPlayer(player)
+            if color then
+                createOrUpdateESP(player, color)
+            else
+                removeESP(player)
             end
-        else
-            removeESP(player)
         end
     end
 end
 
 local function hookPlayerESP(player)
-    if player == LP then return end
-    player:GetAttributeChangedSignal("Status"):Connect(refreshESP)
-    player.CharacterAdded:Connect(function()
+    if player == LP or espConnections[player] then return end
+    local conns = {}
+    table.insert(conns, player:GetAttributeChangedSignal("Status"):Connect(refreshESP))
+    table.insert(conns, player.CharacterAdded:Connect(function()
         task.wait(0.2)
         refreshESP()
-    end)
-    player.CharacterRemoving:Connect(function()
+    end))
+    table.insert(conns, player.CharacterRemoving:Connect(function()
         removeESP(player)
-    end)
+    end))
+    espConnections[player] = conns
 end
 
-local function startESPSystem()
-    for _, p in ipairs(Players:GetPlayers()) do hookPlayerESP(p) end
-    Players.PlayerAdded:Connect(hookPlayerESP)
-    Players.PlayerRemoving:Connect(function(p) removeESP(p) end)
-
-    refreshESP()
-
-    if espLoopThread then task.cancel(espLoopThread) end
-    espLoopThread = task.spawn(function()
-        while true do
-            task.wait(1)
-            refreshESP()
+local function unhookPlayerESP(player)
+    local conns = espConnections[player]
+    if conns then
+        for _, c in ipairs(conns) do
+            c:Disconnect()
         end
-    end)
+        espConnections[player] = nil
+    end
+    removeESP(player)
 end
+
+local function setESPEnabled(state)
+    espEnabled = state
+    if espEnabled then
+        hookPlayerESP(LP)
+        for _, p in ipairs(Players:GetPlayers()) do
+            hookPlayerESP(p)
+        end
+        refreshESP()
+
+        if espLoopThread then task.cancel(espLoopThread) end
+        espLoopThread = task.spawn(function()
+            while espEnabled do
+                refreshESP()
+                task.wait(0.5)
+            end
+        end)
+    else
+        if espLoopThread then
+            task.cancel(espLoopThread)
+            espLoopThread = nil
+        end
+        clearAllESP()
+    end
+end
+
+local function toggleESP()
+    setESPEnabled(not espEnabled)
+    print("[ESP] Enabled:", tostring(espEnabled))
+end
+
+Players.PlayerAdded:Connect(function(p)
+    if espEnabled then
+        hookPlayerESP(p)
+        refreshESP()
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    unhookPlayerESP(p)
+end)
 
 -- ==========================================================
--- KILL: телепорт к ближайшему Alive + поворот камеры + эмуляция "C"
+-- KILL: телепорт к ближайшему Alive + поворот камеры + эмуляция "C" + 5s LMB
 -- ==========================================================
 local function pressKeyC()
     pcall(function()
         VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
         task.wait(0.05)
         VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+    end)
+end
+
+local function clickLMBOnce()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+    local x, y = vp.X * 0.5, vp.Y * 0.5
+
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        task.wait(0.04)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+    end)
+end
+
+local function spamLMBForDuration(duration)
+    if isSpammingLMB then return end
+    isSpammingLMB = true
+    task.spawn(function()
+        local endTime = os.clock() + duration
+        while os.clock() < endTime do
+            clickLMBOnce()
+            task.wait(0.08)
+        end
+        isSpammingLMB = false
     end)
 end
 
@@ -286,7 +377,7 @@ local function killNearestPlayer()
 
     local lookVector = (targetPos - myNewPos).Unit
 
-    -- 3) Эмуляция C
+    -- 3) Эмуляция C (захват)
     task.wait(0.1)
     pressKeyC()
 
@@ -303,6 +394,9 @@ local function killNearestPlayer()
     else
         warn("[Kill] Remote 'Kill' not found in ReplicatedStorage.Remotes")
     end
+
+    -- 5) После захвата кликаем ЛКМ по экрану в течение 5 секунд
+    spamLMBForDuration(5)
 end
 
 -- ==========================================================
@@ -313,6 +407,7 @@ local TABS = {
         Name = "Main",
         Buttons = {
             { Name = "Kill Nearest Player", Callback = function() killNearestPlayer() end },
+            { Name = "Toggle ESP", Callback = function() toggleESP() end },
             { Name = "Show My Status", Callback = function()
                 print("[Status] You are: " .. tostring(LP:GetAttribute("Status")))
             end },
@@ -398,7 +493,10 @@ closeBtn.BorderSizePixel = 0
 closeBtn.AutoButtonColor = false
 closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
-closeBtn.MouseButton1Click:Connect(function() screenGui:Destroy() end)
+closeBtn.MouseButton1Click:Connect(function()
+    setESPEnabled(false)
+    screenGui:Destroy()
+end)
 
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
@@ -721,10 +819,5 @@ local function checkSavedKey()
     end
     main.Visible = false
 end
-
--- ==========================================================
--- СТАРТ ESP (после загрузки)
--- ==========================================================
-startESPSystem()
 
 checkSavedKey()
