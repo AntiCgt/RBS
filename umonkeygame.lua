@@ -4,6 +4,7 @@ local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LP = Players.LocalPlayer
 local httpRequest = request or http_request or (syn and syn.request) or (http and http.request)
@@ -27,17 +28,22 @@ local CONFIG = {
 
 -- KEY SYSTEM CONFIG
 local KEY_CONFIG = {
-    WorkInkLink = "https://work.ink/3cSH/inthisworld", 
+    WorkInkLink = "https://work.ink/3cSH/inthisworld",
     SaveFile = "InThisWorld_Key.txt"
 }
+
+-- ESP CONFIG
+local ESP_COLOR = Color3.fromRGB(255, 60, 60)
+local ESP_FILL_TRANSPARENCY = 0.7
+local ESP_OUTLINE_TRANSPARENCY = 0
 
 -- ==========================================================
 -- STATES
 -- ==========================================================
 local isFlying = false
-local isNoclip = false
 local flyConnection = nil
-local noclipConnection = nil
+local espHighlights = {}   -- [Player] = Highlight
+local espLoopThread = nil
 
 -- ==========================================================
 -- FUNCTIONS
@@ -53,7 +59,7 @@ local function verifyWorkInkKey(token)
     end
 
     local checkUrl = string.format("https://work.ink/_api/v2/token/isValid/%s", token)
-    
+
     local success, response = pcall(function()
         return httpRequest({
             Url = checkUrl,
@@ -64,23 +70,23 @@ local function verifyWorkInkKey(token)
             }
         })
     end)
-    
-    if not success or type(response) ~= "table" or type(response.Body) ~= "string" then 
+
+    if not success or type(response) ~= "table" or type(response.Body) ~= "string" then
         warn("[KeySystem] Check request failed:", tostring(response))
-        return false 
+        return false
     end
 
     local ok, data = pcall(function()
         return HttpService:JSONDecode(response.Body)
     end)
-    
+
     if not (ok and data and data.valid == true) then
         warn("[KeySystem] Key is invalid or already used.")
         return false
     end
 
     local deleteUrl = string.format("https://work.ink/_api/v2/token/isValid/%s?deleteToken=1", token)
-    
+
     pcall(function()
         httpRequest({
             Url = deleteUrl,
@@ -91,17 +97,20 @@ local function verifyWorkInkKey(token)
             }
         })
     end)
-    
+
     return true
 end
 
+-- ==========================================================
+-- FLY (оставлен)
+-- ==========================================================
 local function toggleFly()
     isFlying = not isFlying
     local char = LP.Character
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     local humanoid = char:FindFirstChild("Humanoid")
-    
+
     if not hrp or not humanoid then return end
 
     if isFlying then
@@ -111,25 +120,25 @@ local function toggleFly()
         bodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
         bodyVelocity.Velocity = Vector3.zero
         bodyVelocity.Parent = hrp
-        
+
         local bodyGyro = Instance.new("BodyGyro")
         bodyGyro.Name = "FlyGyro"
         bodyGyro.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
         bodyGyro.P = 1000
         bodyGyro.Parent = hrp
-        
+
         flyConnection = RunService.RenderStepped:Connect(function()
             if not isFlying then return end
             local cam = workspace.CurrentCamera
             local moveDir = Vector3.zero
-            
+
             if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += cam.CFrame.LookVector end
             if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= cam.CFrame.LookVector end
             if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= cam.CFrame.RightVector end
             if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += cam.CFrame.RightVector end
             if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.new(0, 1, 0) end
             if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveDir -= Vector3.new(0, 1, 0) end
-            
+
             bodyVelocity.Velocity = moveDir * 50
             bodyGyro.CFrame = cam.CFrame
         end)
@@ -141,102 +150,160 @@ local function toggleFly()
     end
 end
 
-local function toggleNoclip()
-    isNoclip = not isNoclip
-    local char = LP.Character
+-- ==========================================================
+-- ESP: подсветка игроков со Status="Alive" сквозь стены
+-- ==========================================================
+local function createESP(player)
+    if player == LP then return end
+    local char = player.Character
     if not char then return end
-    
-    if isNoclip then
-        noclipConnection = RunService.Stepped:Connect(function()
-            if not isNoclip then return end
-            local currentChar = LP.Character
-            if currentChar then
-                for _, part in ipairs(currentChar:GetDescendants()) do
-                    if part:IsA("BasePart") and part.CanCollide then
-                        part.CanCollide = false
-                    end
-                end
+
+    if espHighlights[player] then
+        espHighlights[player]:Destroy()
+        espHighlights[player] = nil
+    end
+
+    local hl = Instance.new("Highlight")
+    hl.Name = "AliveESP"
+    hl.FillColor = ESP_COLOR
+    hl.FillTransparency = ESP_FILL_TRANSPARENCY
+    hl.OutlineColor = ESP_COLOR
+    hl.OutlineTransparency = ESP_OUTLINE_TRANSPARENCY
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop  -- сквозь стены
+    hl.Adornee = char
+    hl.Parent = char
+    espHighlights[player] = hl
+end
+
+local function removeESP(player)
+    if espHighlights[player] then
+        espHighlights[player]:Destroy()
+        espHighlights[player] = nil
+    end
+end
+
+local function refreshESP()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LP and player:GetAttribute("Status") == "Alive" then
+            -- Если хайлайт уже есть, но персонаж сменился — пересоздаём
+            local existing = espHighlights[player]
+            local char = player.Character
+            if not existing or not existing.Parent or existing.Adornee ~= char then
+                createESP(player)
             end
-        end)
-    else
-        if noclipConnection then noclipConnection:Disconnect() noclipConnection = nil end
-        local currentChar = LP.Character
-        if currentChar then
-            for _, part in ipairs(currentChar:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    part.CanCollide = true
-                end
-            end
+        else
+            removeESP(player)
         end
     end
 end
 
--- НОВАЯ ФУНКЦИЯ: Поиск ближайшего игрока и вызов ивента Kill
+local function hookPlayerESP(player)
+    if player == LP then return end
+    player:GetAttributeChangedSignal("Status"):Connect(refreshESP)
+    player.CharacterAdded:Connect(function()
+        task.wait(0.2)
+        refreshESP()
+    end)
+    player.CharacterRemoving:Connect(function()
+        removeESP(player)
+    end)
+end
+
+local function startESPSystem()
+    for _, p in ipairs(Players:GetPlayers()) do hookPlayerESP(p) end
+    Players.PlayerAdded:Connect(hookPlayerESP)
+    Players.PlayerRemoving:Connect(function(p) removeESP(p) end)
+
+    refreshESP()
+
+    if espLoopThread then task.cancel(espLoopThread) end
+    espLoopThread = task.spawn(function()
+        while true do
+            task.wait(1)
+            refreshESP()
+        end
+    end)
+end
+
+-- ==========================================================
+-- KILL: телепорт к ближайшему Alive + поворот камеры + эмуляция "C"
+-- ==========================================================
+local function pressKeyC()
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+        task.wait(0.05)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+    end)
+end
+
 local function killNearestPlayer()
     local char = LP.Character
     if not char or not char:FindFirstChild("HumanoidRootPart") then return end
 
-    -- Проверяем, что у локального игрока статус Monster
-    local myStatus = LP:GetAttribute("Status")
-    if myStatus ~= "Monster" then
-        warn("[Kill] You must have Status = 'Monster' to use this. Current: " .. tostring(myStatus))
+    -- Проверка: локальный игрок должен быть Monster
+    if LP:GetAttribute("Status") ~= "Monster" then
+        warn("[Kill] You must have Status='Monster'. Current: " .. tostring(LP:GetAttribute("Status")))
         return
     end
 
     local myHRP = char.HumanoidRootPart
     local myPos = myHRP.Position
+    local cam = workspace.CurrentCamera
 
-    local closestPlayer = nil
-    local shortestDistance = math.huge
-
-    -- Ищем ближайшего живого игрока (Status == "Alive")
+    -- Ищем ближайшего Alive
+    local closestPlayer, shortestDistance = nil, math.huge
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LP
             and player.Character
             and player.Character:FindFirstChild("HumanoidRootPart")
             and player:GetAttribute("Status") == "Alive"
         then
-            local targetHRP = player.Character.HumanoidRootPart
-            local dist = (targetHRP.Position - myPos).Magnitude
-            if dist < shortestDistance then
-                shortestDistance = dist
+            local d = (player.Character.HumanoidRootPart.Position - myPos).Magnitude
+            if d < shortestDistance then
+                shortestDistance = d
                 closestPlayer = player
             end
         end
     end
 
     if not closestPlayer then
-        warn("[Kill] No alive players (Status='Alive') found.")
+        warn("[Kill] No alive players found.")
         return
     end
 
     local targetHRP = closestPlayer.Character.HumanoidRootPart
 
-    -- 1. Телепортируемся к нему (чуть сзади/сбоку, чтобы не застрять внутри)
+    -- 1) Телепорт к цели (чуть позади)
     myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
 
-    -- 2. Смотрим на него
-    local lookVector = (targetHRP.Position - myHRP.Position).Unit
-    myHRP.CFrame = CFrame.new(myHRP.Position, myHRP.Position + lookVector)
+    -- 2) Поворот камеры и персонажа на цель
+    local targetPos = targetHRP.Position
+    local myNewPos = myHRP.Position
+    local lookAt = CFrame.new(myNewPos, targetPos)
 
-    -- 3. Вызываем ивент
-    local replicatedStorage = game:GetService("ReplicatedStorage")
-    local killRemote = replicatedStorage:FindFirstChild("Remotes")
-        and replicatedStorage.Remotes:FindFirstChild("Kill")
+    cam.CFrame = lookAt
+    myHRP.CFrame = lookAt
 
+    local lookVector = (targetPos - myNewPos).Unit
+
+    -- 3) Эмуляция C
+    task.wait(0.1)
+    pressKeyC()
+
+    -- 4) Дополнительно шлём ивент (если есть)
+    local rs = game:GetService("ReplicatedStorage")
+    local killRemote = rs:FindFirstChild("Remotes") and rs.Remotes:FindFirstChild("Kill")
     if killRemote then
         killRemote:FireServer({
             Kind = "Grab",
             Press = true,
             Dir = lookVector
         })
-        print("[Kill] Event fired at " .. closestPlayer.Name
-            .. " (Status: " .. tostring(closestPlayer:GetAttribute("Status")) .. ")")
+        print("[Kill] Fired event at " .. closestPlayer.Name)
     else
         warn("[Kill] Remote 'Kill' not found in ReplicatedStorage.Remotes")
     end
 end
-
 
 -- ==========================================================
 -- TABS DATA
@@ -246,6 +313,9 @@ local TABS = {
         Name = "Main",
         Buttons = {
             { Name = "Kill Nearest Player", Callback = function() killNearestPlayer() end },
+            { Name = "Show My Status", Callback = function()
+                print("[Status] You are: " .. tostring(LP:GetAttribute("Status")))
+            end },
         }
     },
     {
@@ -258,13 +328,12 @@ local TABS = {
                 end
             end },
             { Name = "Toggle Fly", Callback = function() toggleFly() end },
-            { Name = "Toggle Noclip", Callback = function() toggleNoclip() end },
         }
     },
 }
 
 -- ==========================================================
--- GUI CREATION (Упрощенная версия для экономии места, но с тем же стилем)
+-- GUI CREATION
 -- ==========================================================
 local OLD = CoreGui:FindFirstChild("LaconicMenu") or LP.PlayerGui:FindFirstChild("LaconicMenu")
 if OLD then OLD:Destroy() end
@@ -406,40 +475,6 @@ local function createButton(parent, info)
     return btn
 end
 
-local function createInput(parent, placeholder, defaultText, callback)
-    local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(1, 0, 0, 36)
-    frame.BackgroundColor3 = CONFIG.PanelColor
-    frame.BorderSizePixel = 0
-    frame.Parent = parent
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 5)
-    
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = CONFIG.LineColor
-    stroke.Thickness = 1
-    stroke.Parent = frame
-
-    local textBox = Instance.new("TextBox")
-    textBox.Size = UDim2.new(1, -10, 1, 0)
-    textBox.Position = UDim2.new(0, 5, 0, 0)
-    textBox.BackgroundTransparency = 1
-    textBox.Text = defaultText or ""
-    textBox.PlaceholderText = placeholder
-    textBox.TextColor3 = CONFIG.TextColor
-    textBox.PlaceholderColor3 = CONFIG.DimText
-    textBox.Font = Enum.Font.Gotham
-    textBox.TextSize = 13
-    textBox.TextXAlignment = Enum.TextXAlignment.Left
-    textBox.ClearTextOnFocus = false
-    textBox.Parent = frame
-    
-    textBox.FocusLost:Connect(function()
-        callback(textBox.Text)
-    end)
-    
-    return frame
-end
-
 local function showTab(index)
     for i, page in pairs(tabPages) do
         page.Visible = (i == index)
@@ -513,34 +548,6 @@ for i, tabInfo in ipairs(TABS) do
 
     for _, b in ipairs(tabInfo.Buttons or {}) do
         createButton(page, b)
-    end
-
-    if tabInfo.Name == "Player" then
-        createInput(page, "Speed (e.g. 50)", "16", function(text)
-            local char = LP.Character
-            if char and char:FindFirstChild("Humanoid") then
-                local num = tonumber(text)
-                if num then char.Humanoid.WalkSpeed = num else warn("[Menu] Please enter a number!") end
-            end
-        end)
-        
-        createInput(page, "Jump Power (e.g. 100)", "50", function(text)
-            local char = LP.Character
-            if char and char:FindFirstChild("Humanoid") then
-                local num = tonumber(text)
-                if num then char.Humanoid.JumpPower = num else warn("[Menu] Please enter a number!") end
-            end
-        end)
-        
-        createButton(page, { Name = "Reset Speed (16)", Callback = function()
-            local char = LP.Character
-            if char and char:FindFirstChild("Humanoid") then char.Humanoid.WalkSpeed = 16 end
-        end })
-        
-        createButton(page, { Name = "Reset Jump (50)", Callback = function()
-            local char = LP.Character
-            if char and char:FindFirstChild("Humanoid") then char.Humanoid.JumpPower = 50 end
-        end })
     end
 
     tabPages[i] = page
@@ -669,7 +676,7 @@ activateBtn.MouseButton1Click:Connect(function()
         statusLabel.Text = "⚠️ Invalid key format."
         return
     end
-    
+
     statusLabel.Text = "⏳ Verifying with server..."
     statusLabel.TextColor3 = CONFIG.TextColor
     activateBtn.Text = "Checking..."
@@ -677,17 +684,17 @@ activateBtn.MouseButton1Click:Connect(function()
 
     task.spawn(function()
         local isValid = verifyWorkInkKey(enteredKey)
-        task.wait() 
-        
+        task.wait()
+
         if isValid then
             statusLabel.Text = "✅ Success! Key accepted."
             statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
             task.wait(0.8)
-            
+
             if writefile then
                 pcall(function() writefile(KEY_CONFIG.SaveFile, enteredKey) end)
             end
-            
+
             keyOverlay:Destroy()
             main.Visible = true
         else
@@ -714,5 +721,10 @@ local function checkSavedKey()
     end
     main.Visible = false
 end
+
+-- ==========================================================
+-- СТАРТ ESP (после загрузки)
+-- ==========================================================
+startESPSystem()
 
 checkSavedKey()
