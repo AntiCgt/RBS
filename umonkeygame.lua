@@ -44,7 +44,6 @@ local noclipConnection = nil
 -- ==========================================================
 
 local function verifyWorkInkKey(token)
-    return true
     token = token:gsub("^%s+", ""):gsub("%s+$", "")
     if #token < 5 then return false end
 
