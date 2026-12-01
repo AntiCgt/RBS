@@ -3,3 +3,7 @@ In This World
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/InThisWorld.lua"))()
 ```
+untitled monkey game
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/umonkeygame.lua"))()
+```
