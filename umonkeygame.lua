@@ -175,15 +175,27 @@ end
 local function killNearestPlayer()
     local char = LP.Character
     if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+
+    -- Проверяем, что у локального игрока статус Monster
+    local myStatus = LP:GetAttribute("Status")
+    if myStatus ~= "Monster" then
+        warn("[Kill] You must have Status = 'Monster' to use this. Current: " .. tostring(myStatus))
+        return
+    end
+
     local myHRP = char.HumanoidRootPart
     local myPos = myHRP.Position
 
     local closestPlayer = nil
     local shortestDistance = math.huge
 
-    -- Ищем ближайшего живого игрока
+    -- Ищем ближайшего живого игрока (Status == "Alive")
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LP and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+        if player ~= LP
+            and player.Character
+            and player.Character:FindFirstChild("HumanoidRootPart")
+            and player:GetAttribute("Status") == "Alive"
+        then
             local targetHRP = player.Character.HumanoidRootPart
             local dist = (targetHRP.Position - myPos).Magnitude
             if dist < shortestDistance then
@@ -194,31 +206,32 @@ local function killNearestPlayer()
     end
 
     if not closestPlayer then
-        warn("[Kill] No other players found.")
+        warn("[Kill] No alive players (Status='Alive') found.")
         return
     end
 
     local targetHRP = closestPlayer.Character.HumanoidRootPart
 
     -- 1. Телепортируемся к нему (чуть сзади/сбоку, чтобы не застрять внутри)
-    myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3) 
+    myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
 
     -- 2. Смотрим на него
     local lookVector = (targetHRP.Position - myHRP.Position).Unit
     myHRP.CFrame = CFrame.new(myHRP.Position, myHRP.Position + lookVector)
 
-    -- 3. Вызываем ивент со скриншотов
+    -- 3. Вызываем ивент
     local replicatedStorage = game:GetService("ReplicatedStorage")
-    local killRemote = replicatedStorage:FindFirstChild("Remotes") and replicatedStorage.Remotes:FindFirstChild("Kill")
-    
+    local killRemote = replicatedStorage:FindFirstChild("Remotes")
+        and replicatedStorage.Remotes:FindFirstChild("Kill")
+
     if killRemote then
-        -- Аргументы взяты со скриншота (Kind, Press, Dir)
         killRemote:FireServer({
             Kind = "Grab",
             Press = true,
             Dir = lookVector
         })
-        print("[Kill] Event fired at " .. closestPlayer.Name)
+        print("[Kill] Event fired at " .. closestPlayer.Name
+            .. " (Status: " .. tostring(closestPlayer:GetAttribute("Status")) .. ")")
     else
         warn("[Kill] Remote 'Kill' not found in ReplicatedStorage.Remotes")
     end
