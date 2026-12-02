@@ -436,6 +436,17 @@ local function getMarkerTopRatio(marker, bar)
     return marker.Position.Y.Scale
 end
 
+local function clickScreenLMB()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local pos = TOSS_CONFIG.ThrowClickPos or Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+    end)
+end
+
 local function ensureThrowModeActive()
     local marker, _, tossMeter = getMarkerAndBar()
     if marker and marker:IsA("GuiObject") and marker.Visible and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled) then
@@ -473,7 +484,6 @@ local function startFarmPets()
                 continue
             end
 
-            -- Ждём, пока Marker дойдёт до самого верха (Y ~ 0.0)
             local firedThisCycle = false
             while farmPetsActive do
                 local marker, bar, tossMeter = getMarkerAndBar()
