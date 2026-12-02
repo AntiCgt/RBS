@@ -399,7 +399,7 @@ local function toggleFarmPower()
 end
 
 -- ==========================================================
--- FARM PETS (TossHud.TossHolder.Toss + TossMeter.Meter.Bar.Marker)
+-- FARM PETS (клавиша E для входа + TossMeter.Meter.Bar.Marker)
 -- ==========================================================
 local function stopFarmPets()
     farmPetsActive = false
@@ -409,11 +409,13 @@ local function stopFarmPets()
     end
 end
 
-local function getTossButton()
-    local pg = LP:FindFirstChild("PlayerGui")
-    local tossHud = pg and pg:FindFirstChild("TossHud")
-    local tossHolder = tossHud and tossHud:FindFirstChild("TossHolder")
-    return tossHolder and tossHolder:FindFirstChild("Toss")
+local function pressKeyE(holdTime)
+    local dur = holdTime or 0.1
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+        task.wait(dur)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+    end)
 end
 
 local function getMarkerAndBar()
@@ -423,6 +425,16 @@ local function getMarkerAndBar()
     local bar = meter and meter:FindFirstChild("Bar")
     local marker = bar and bar:FindFirstChild("Marker")
     return marker, bar, tossMeter
+end
+
+local function isMeterOpen(marker, tossMeter)
+    if not marker or not marker:IsA("GuiObject") or not marker.Visible then
+        return false
+    end
+    if tossMeter and tossMeter:IsA("LayerCollector") and not tossMeter.Enabled then
+        return false
+    end
+    return true
 end
 
 local function getMarkerTopRatio(marker, bar)
@@ -449,25 +461,22 @@ end
 
 local function ensureThrowModeActive()
     local marker, _, tossMeter = getMarkerAndBar()
-    if marker and marker:IsA("GuiObject") and marker.Visible and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled) then
+    if isMeterOpen(marker, tossMeter) then
         return true
     end
 
-    local tossBtn = getTossButton()
-    if tossBtn and tossBtn:IsA("GuiButton") and tossBtn.Visible then
-        vimClickGui(tossBtn)
-    end
+    pressKeyE(0.1)
 
     local startWait = os.clock()
     while farmPetsActive and (os.clock() - startWait) < TOSS_CONFIG.EnterModeTimeout do
         marker, _, tossMeter = getMarkerAndBar()
-        if marker and marker:IsA("GuiObject") and marker.Visible and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled) then
+        if isMeterOpen(marker, tossMeter) then
             return true
         end
         RunService.RenderStepped:Wait()
     end
 
-    return marker ~= nil
+    return false
 end
 
 local function startFarmPets()
@@ -487,10 +496,7 @@ local function startFarmPets()
             local firedThisCycle = false
             while farmPetsActive do
                 local marker, bar, tossMeter = getMarkerAndBar()
-                local meterOpen = marker and marker:IsA("GuiObject") and marker.Visible
-                    and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled)
-
-                if not meterOpen then
+                if not isMeterOpen(marker, tossMeter) then
                     break
                 end
 
