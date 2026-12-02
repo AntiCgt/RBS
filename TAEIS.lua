@@ -236,7 +236,7 @@ local function doUpgradeAndRestart(upgradeInfo)
 
     if not farmPowerUpgrading then return end
     farmPowerUpgrading = false
-    runFarmPowerLoop()
+    startFarmPower() -- возвращаем персонажа на Curl.Base и продолжаем фарм
 end
 
 runFarmPowerLoop = function()
