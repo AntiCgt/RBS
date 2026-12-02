@@ -82,25 +82,18 @@ end
 
 local function vimClickGui(button)
     if not button or not button.Parent then return end
-    local vp = workspace.CurrentCamera.ViewportSize
     local pos = button.AbsolutePosition
     local size = button.AbsoluteSize
     local clickX = pos.X + size.X * 0.5
     local clickY = pos.Y + size.Y * 0.5
 
-    -- клик по центру кнопки
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
-        task.wait(0.05)
+        task.wait(0.15)  -- держим кнопку нажатой чуть дольше
         VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
     end)
 
-    -- запасной вариант: клик по MouseButton1 (левая кнопка)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 1, true, game, 0)
-        task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 1, false, game, 0)
-    end)
+    task.wait(0.1) -- пауза после клика
 end
 
 local function startFarmPower()
@@ -123,16 +116,20 @@ local function startFarmPower()
     farmPowerThread = task.spawn(function()
         local playerGui = LP:WaitForChild("PlayerGui")
         local lastClicked = nil
+        local lastClickTime = 0
+        local CLICK_COOLDOWN = 0.6 -- минимум 0.6 сек между кликами
 
         local function tryClick(button)
             if not button or button == lastClicked then return end
             if not button.Parent then return end
+            if os.clock() - lastClickTime < CLICK_COOLDOWN then return end
             lastClicked = button
+            lastClickTime = os.clock()
+            task.wait(0.1) -- даём кнопке «устояться» после появления
             vimClickGui(button)
             print("[FarmPower] Клик по Lift.Button (VIM)")
         end
 
-        -- проверяем уже существующую цепочку
         local function checkChain()
             local curlHud = playerGui:FindFirstChild("CurlHud")
             if not curlHud then return end
@@ -144,7 +141,6 @@ local function startFarmPower()
 
         checkChain()
 
-        -- подписки на появление (клик сразу как появилось)
         playerGui.ChildAdded:Connect(function(child)
             if not farmPowerActive then return end
             if child.Name == "CurlHud" then
@@ -163,13 +159,12 @@ local function startFarmPower()
             end
         end)
 
-        -- страховочный цикл
         while farmPowerActive do
             local curlHud = playerGui:FindFirstChild("CurlHud")
             local lift = curlHud and curlHud:FindFirstChild("Lift")
             local button = lift and lift:FindFirstChild("Button")
             if button then tryClick(button) end
-            task.wait(0.15)
+            task.wait(0.2)
         end
     end)
 
