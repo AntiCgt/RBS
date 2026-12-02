@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -79,6 +80,29 @@ local function stopFarmPower()
     end
 end
 
+local function vimClickGui(button)
+    if not button or not button.Parent then return end
+    local vp = workspace.CurrentCamera.ViewportSize
+    local pos = button.AbsolutePosition
+    local size = button.AbsoluteSize
+    local clickX = pos.X + size.X * 0.5
+    local clickY = pos.Y + size.Y * 0.5
+
+    -- клик по центру кнопки
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
+    end)
+
+    -- запасной вариант: клик по MouseButton1 (левая кнопка)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 1, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 1, false, game, 0)
+    end)
+end
+
 local function startFarmPower()
     local plot = getMyPlot()
     if not plot then warn("[FarmPower] Не найден плот с Curl.Base") return false end
@@ -98,15 +122,17 @@ local function startFarmPower()
     farmPowerActive = true
     farmPowerThread = task.spawn(function()
         local playerGui = LP:WaitForChild("PlayerGui")
+        local lastClicked = nil
 
         local function tryClick(button)
-            if not button then return end
-            if not (button:IsA("TextButton") or button:IsA("ImageButton")) then return end
-            pcall(function() button:Activate() end)
-            print("[FarmPower] Клик по Lift.Button")
+            if not button or button == lastClicked then return end
+            if not button.Parent then return end
+            lastClicked = button
+            vimClickGui(button)
+            print("[FarmPower] Клик по Lift.Button (VIM)")
         end
 
-        -- Проверка уже существующей цепочки
+        -- проверяем уже существующую цепочку
         local function checkChain()
             local curlHud = playerGui:FindFirstChild("CurlHud")
             if not curlHud then return end
@@ -118,7 +144,7 @@ local function startFarmPower()
 
         checkChain()
 
-        -- Подписки на появление (кликаем сразу как появилось)
+        -- подписки на появление (клик сразу как появилось)
         playerGui.ChildAdded:Connect(function(child)
             if not farmPowerActive then return end
             if child.Name == "CurlHud" then
@@ -137,13 +163,13 @@ local function startFarmPower()
             end
         end)
 
-        -- Основной цикл: досматриваем, что уже есть, и кликаем по новым Button
+        -- страховочный цикл
         while farmPowerActive do
             local curlHud = playerGui:FindFirstChild("CurlHud")
             local lift = curlHud and curlHud:FindFirstChild("Lift")
             local button = lift and lift:FindFirstChild("Button")
             if button then tryClick(button) end
-            task.wait(0.2)
+            task.wait(0.15)
         end
     end)
 
