@@ -33,23 +33,24 @@ local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, q = 1e15, qa = 1e15, qi = 
 
 local function parseNumber(str)
     if not str then return nil end
-    str = tostring(str):gsub("%s+", ""):lower()
-    -- убираем всё кроме цифр, точки и букв-суффиксов
-    local num, suffix = str:match("([%d%.]+)([kmbtq]*)")
+    local s = tostring(str):gsub("[%$%s,]", ""):lower()
+    -- добавили 'b' в список допустимых суффиксов и поддержали qa / qi
+    local num, suffix = s:match("^([%d%.]+)([a-z]*)$")
     if not num then return nil end
     local n = tonumber(num)
     if not n then return nil end
     if suffix and suffix ~= "" then
-        n = n * (SUFFIX[suffix] or 1)
+        if SUFFIX[suffix] then
+            n = n * SUFFIX[suffix]
+        else
+            return nil
+        end
     end
     return n
 end
 
 local function parsePrice(str)
-    -- "$80k" / "80K" / "$1.2M" / "80 000"
-    if not str then return nil end
-    local cleaned = tostring(str):gsub("[%$%s,]", "")
-    return parseNumber(cleaned)
+    return parseNumber(str)
 end
 
 -- ==========================================================
@@ -64,9 +65,9 @@ local function getBalance()
     local number = cash and cash:FindFirstChild("Number")
     local value = number and number:FindFirstChild("Value")
     if value and value:IsA("TextLabel") then
-        return parseNumber(value.Text)
+        return parseNumber(value.Text), value.Text
     end
-    return nil
+    return nil, nil
 end
 
 -- ==========================================================
@@ -100,7 +101,6 @@ local function getUpgradeInfo()
     end
     return nil
 end
-
 -- ==========================================================
 -- STATES
 -- ==========================================================
@@ -282,12 +282,22 @@ runFarmPowerLoop = function()
             -- проверка цены апгрейда
             if os.clock() - LAST_UPGRADE_CHECK >= UPGRADE_CHECK_EVERY then
                 LAST_UPGRADE_CHECK = os.clock()
-                local balance = getBalance()
+                local balance, rawBal = getBalance()
                 local info = getUpgradeInfo()
-                if balance and info and info.price and balance >= info.price then
+                local price = info and info.price
+                local priceText = info and info.priceText
+
+                print(string.format(
+                    "[FarmPower Debug] bal=%s (%s) | price=%s (%s) | part=%s",
+                    tostring(balance), tostring(rawBal),
+                    tostring(price), tostring(priceText),
+                    tostring(info and info.part ~= nil)
+                ))
+
+                if balance and price and balance >= price then
                     print(string.format(
                         "[FarmPower] Апгрейд: баланс %s >= цена %s (%s)",
-                        tostring(balance), tostring(info.price), tostring(info.priceText)
+                        tostring(balance), tostring(price), tostring(priceText)
                     ))
                     farmPowerActive = false
                     task.defer(function()
