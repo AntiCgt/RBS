@@ -26,6 +26,13 @@ local CONFIG = {
 }
 local CLICK_OFFSET = Vector2.new(0, 15)
 
+local TOSS_CONFIG = {
+    TopRatio           = 0.04, -- насколько близко к 0.0 (верх Bar) должен быть Marker для броска
+    AfterThrowCooldown = 0.35, -- пауза после клика ЛКМ перед следующим броском
+    EnterModeTimeout   = 2.5,  -- ожидание появления TossMeter после клика по Toss
+    ThrowClickPos      = nil,  -- если nil, кликнет по центру экрана (или укажи Vector2.new(x, y))
+}
+
 -- ==========================================================
 -- HELPERS: парсинг чисел
 -- ==========================================================
@@ -34,7 +41,6 @@ local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, q = 1e15, qa = 1e15, qi = 
 local function parseNumber(str)
     if not str then return nil end
     local s = tostring(str):gsub("[%$%s,]", ""):lower()
-    -- добавили 'b' в список допустимых суффиксов и поддержали qa / qi
     local num, suffix = s:match("^([%d%.]+)([a-z]*)$")
     if not num then return nil end
     local n = tonumber(num)
@@ -54,7 +60,7 @@ local function parsePrice(str)
 end
 
 -- ==========================================================
--- BALANCE
+-- BALANCE & UPGRADE
 -- ==========================================================
 local function getBalance()
     local playerGui = LP:FindFirstChild("PlayerGui")
@@ -70,9 +76,6 @@ local function getBalance()
     return nil, nil
 end
 
--- ==========================================================
--- UPGRADE BUTTON / PRICE
--- ==========================================================
 local function getUpgradeInfo()
     local fx = workspace:FindFirstChild("CurlFx")
     if not fx then return nil end
@@ -115,8 +118,51 @@ local farmPowerThread = nil
 local farmPowerUpgrading = false
 local farmPowerConnections = {}
 
+local farmPetsActive = false
+local farmPetsThread = nil
+
 -- ==========================================================
--- FARM POWER (обновлённая версия с апгрейдом)
+-- SHARED INPUT & REMOTES HELPERS
+-- ==========================================================
+local function getActRemote()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    return remotes and remotes:FindFirstChild("Act")
+end
+
+local function exitBench()
+    local act = getActRemote()
+    if act then
+        pcall(function() act:FireServer("bench", false) end)
+    end
+end
+
+local function vimClickAt(x, y)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end)
+end
+
+local function vimClickGui(button)
+    if not button or not button.Parent then return end
+    local pos = button.AbsolutePosition
+    local size = button.AbsoluteSize
+    local clickX = pos.X + size.X * 0.5 + CLICK_OFFSET.X
+    local clickY = pos.Y + size.Y * 0.75 + CLICK_OFFSET.Y
+    vimClickAt(clickX, clickY)
+    task.wait(0.1)
+end
+
+local function clickScreenLMB()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local pos = TOSS_CONFIG.ThrowClickPos or Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    vimClickAt(pos.X, pos.Y)
+end
+
+-- ==========================================================
+-- FARM POWER
 -- ==========================================================
 local startFarmPower
 local runFarmPowerLoop
@@ -126,14 +172,6 @@ local function clearFarmPowerConnections()
         pcall(function() conn:Disconnect() end)
     end
     table.clear(farmPowerConnections)
-end
-
-local function exitBench()
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-    local act = remotes and remotes:FindFirstChild("Act")
-    if act then
-        pcall(function() act:FireServer("bench", false) end)
-    end
 end
 
 local function getMyPlot()
@@ -176,27 +214,9 @@ local function stopFarmPower()
     exitBench()
 end
 
-local function vimClickGui(button)
-    if not button or not button.Parent then return end
-    local pos = button.AbsolutePosition
-    local size = button.AbsoluteSize
-    -- берём точку в нижней части кнопки + оффсет
-    local clickX = pos.X + size.X * 0.5 + CLICK_OFFSET.X
-    local clickY = pos.Y + size.Y * 0.75 + CLICK_OFFSET.Y
-
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
-        task.wait(0.15)
-        VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
-    end)
-
-    task.wait(0.1)
-end
-
 local function triggerUpgradeInteract(upgradeInfo)
     if not upgradeInfo or not upgradeInfo.upgradeButton then return end
 
-    -- 1) Если внутри UpgradeButton есть ProximityPrompt — пробуем сработать напрямую
     local prompt = upgradeInfo.upgradeButton:FindFirstChildWhichIsA("ProximityPrompt", true)
     if prompt and type(fireproximityprompt) == "function" then
         pcall(function()
@@ -204,7 +224,6 @@ local function triggerUpgradeInteract(upgradeInfo)
         end)
     end
 
-    -- 2) Эмулируем нажатие и удержание клавиши E через VirtualInputManager
     local holdTime = (prompt and prompt.HoldDuration and prompt.HoldDuration > 0)
         and (prompt.HoldDuration + 0.15)
         or 0.25
@@ -227,27 +246,25 @@ local function doUpgradeAndRestart(upgradeInfo)
         farmPowerThread = nil
     end
 
-    -- выходим из качалки перед телепортом к апгрейду
     exitBench()
     task.wait(0.15)
 
-    -- телепорт к UpgradeButton
     local char = LP.Character
     if char and char:FindFirstChild("HumanoidRootPart") and upgradeInfo and upgradeInfo.part then
         char.HumanoidRootPart.CFrame = upgradeInfo.part.CFrame + Vector3.new(0, 3, 0)
     end
 
-    task.wait(0.35) -- даём серверу/клиенту обновить позицию и показать ProximityPrompt
+    task.wait(0.35)
     if not farmPowerUpgrading then return end
 
     triggerUpgradeInteract(upgradeInfo)
 
-    task.wait(0.45) -- ждём применения апгрейда
-
+    task.wait(0.45)
     if not farmPowerUpgrading then return end
+
     farmPowerUpgrading = false
     if type(startFarmPower) == "function" then
-        startFarmPower() -- возвращаем персонажа на Curl.Base и продолжаем фарм
+        startFarmPower()
     else
         warn("[FarmPower] startFarmPower не определена!")
     end
@@ -265,9 +282,9 @@ runFarmPowerLoop = function()
         local playerGui = LP:WaitForChild("PlayerGui")
         local lastClicked = nil
         local lastClickTime = 0
-        local CLICK_COOLDOWN = 0.6 -- минимум 0.6 сек между кликами
+        local CLICK_COOLDOWN = 0.6
         local LAST_UPGRADE_CHECK = 0
-        local UPGRADE_CHECK_EVERY = 1.0 -- раз в секунду проверяем цену
+        local UPGRADE_CHECK_EVERY = 1.0
 
         local function tryClick(button)
             if not farmPowerActive then return end
@@ -276,7 +293,7 @@ runFarmPowerLoop = function()
             if os.clock() - lastClickTime < CLICK_COOLDOWN then return end
             lastClicked = button
             lastClickTime = os.clock()
-            task.wait(0.1) -- даём кнопке «устояться» после появления
+            task.wait(0.1)
             if not farmPowerActive then return end
             vimClickGui(button)
             print("[FarmPower] Клик по Lift.Button (VIM)")
@@ -321,7 +338,6 @@ runFarmPowerLoop = function()
             local button = lift and lift:FindFirstChild("Button")
             if button then tryClick(button) end
 
-            -- проверка цены апгрейда
             if os.clock() - LAST_UPGRADE_CHECK >= UPGRADE_CHECK_EVERY then
                 LAST_UPGRADE_CHECK = os.clock()
                 local balance, rawBal = getBalance()
@@ -379,6 +395,126 @@ local function toggleFarmPower()
         print("[FarmPower] Остановлено")
     else
         if startFarmPower() then print("[FarmPower] Запущено") end
+    end
+end
+
+-- ==========================================================
+-- FARM PETS (TossHud.TossHolder.Toss + TossMeter.Meter.Bar.Marker)
+-- ==========================================================
+local function stopFarmPets()
+    farmPetsActive = false
+    if farmPetsThread then
+        pcall(function() task.cancel(farmPetsThread) end)
+        farmPetsThread = nil
+    end
+end
+
+local function getTossButton()
+    local pg = LP:FindFirstChild("PlayerGui")
+    local tossHud = pg and pg:FindFirstChild("TossHud")
+    local tossHolder = tossHud and tossHud:FindFirstChild("TossHolder")
+    return tossHolder and tossHolder:FindFirstChild("Toss")
+end
+
+local function getMarkerAndBar()
+    local pg = LP:FindFirstChild("PlayerGui")
+    local tossMeter = pg and pg:FindFirstChild("TossMeter")
+    local meter = tossMeter and tossMeter:FindFirstChild("Meter")
+    local bar = meter and meter:FindFirstChild("Bar")
+    local marker = bar and bar:FindFirstChild("Marker")
+    return marker, bar, tossMeter
+end
+
+local function getMarkerTopRatio(marker, bar)
+    if not marker or not marker:IsA("GuiObject") then return nil end
+    if bar and bar:IsA("GuiObject") and bar.AbsoluteSize.Y > 0 then
+        local barTop = bar.AbsolutePosition.Y
+        local barHeight = bar.AbsoluteSize.Y
+        local markerTop = marker.AbsolutePosition.Y
+        return (markerTop - barTop) / barHeight
+    end
+    return marker.Position.Y.Scale
+end
+
+local function ensureThrowModeActive()
+    local marker, _, tossMeter = getMarkerAndBar()
+    if marker and marker:IsA("GuiObject") and marker.Visible and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled) then
+        return true
+    end
+
+    local tossBtn = getTossButton()
+    if tossBtn and tossBtn:IsA("GuiButton") and tossBtn.Visible then
+        vimClickGui(tossBtn)
+    end
+
+    local startWait = os.clock()
+    while farmPetsActive and (os.clock() - startWait) < TOSS_CONFIG.EnterModeTimeout do
+        marker, _, tossMeter = getMarkerAndBar()
+        if marker and marker:IsA("GuiObject") and marker.Visible and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled) then
+            return true
+        end
+        RunService.RenderStepped:Wait()
+    end
+
+    return marker ~= nil
+end
+
+local function startFarmPets()
+    stopFarmPets()
+    farmPetsActive = true
+
+    farmPetsThread = task.spawn(function()
+        while farmPetsActive do
+            local ready = ensureThrowModeActive()
+            if not farmPetsActive then break end
+
+            if not ready then
+                task.wait(0.25)
+                continue
+            end
+
+            -- Ждём, пока Marker дойдёт до самого верха (Y ~ 0.0)
+            local firedThisCycle = false
+            while farmPetsActive do
+                local marker, bar, tossMeter = getMarkerAndBar()
+                local meterOpen = marker and marker:IsA("GuiObject") and marker.Visible
+                    and (not tossMeter or not tossMeter:IsA("LayerCollector") or tossMeter.Enabled)
+
+                if not meterOpen then
+                    break
+                end
+
+                local ratio = getMarkerTopRatio(marker, bar)
+                if ratio and ratio <= TOSS_CONFIG.TopRatio then
+                    clickScreenLMB()
+                    firedThisCycle = true
+                    break
+                end
+
+                RunService.RenderStepped:Wait()
+            end
+
+            if not farmPetsActive then break end
+
+            if firedThisCycle then
+                task.wait(TOSS_CONFIG.AfterThrowCooldown)
+            else
+                task.wait(0.1)
+            end
+        end
+    end)
+
+    return true
+end
+
+local function toggleFarmPets()
+    if farmPetsActive then
+        stopFarmPets()
+        print("[FarmPets] Остановлено")
+    else
+        if startFarmPets() then
+            print("[FarmPets] Запущено")
+        end
     end
 end
 
@@ -459,6 +595,7 @@ local TABS = {
         Name = "Main",
         Buttons = {
             { Name = "Farm Power", Callback = function() toggleFarmPower() end },
+            { Name = "Farm Pets", Callback = function() toggleFarmPets() end },
         }
     },
     {
@@ -609,6 +746,7 @@ end)
 
 closeBtn.MouseButton1Click:Connect(function()
     if farmPowerActive or farmPowerUpgrading then stopFarmPower() end
+    if farmPetsActive then stopFarmPets() end
     screenGui:Destroy()
 end)
 
