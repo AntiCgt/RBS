@@ -74,7 +74,7 @@ end
 -- UPGRADE BUTTON / PRICE
 -- ==========================================================
 local function getUpgradeInfo()
-    local fx = workspace:FindFirstChild("CurlFX")
+    local fx = workspace:FindFirstChild("CurlFx")
     if not fx then return nil end
 
     for _, curl in ipairs(fx:GetChildren()) do
