@@ -27,6 +27,81 @@ local CONFIG = {
 local CLICK_OFFSET = Vector2.new(0, 15)
 
 -- ==========================================================
+-- HELPERS: парсинг чисел
+-- ==========================================================
+local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, q = 1e15, qa = 1e15, qi = 1e18 }
+
+local function parseNumber(str)
+    if not str then return nil end
+    str = tostring(str):gsub("%s+", ""):lower()
+    -- убираем всё кроме цифр, точки и букв-суффиксов
+    local num, suffix = str:match("([%d%.]+)([kmbtq]*)")
+    if not num then return nil end
+    local n = tonumber(num)
+    if not n then return nil end
+    if suffix and suffix ~= "" then
+        n = n * (SUFFIX[suffix] or 1)
+    end
+    return n
+end
+
+local function parsePrice(str)
+    -- "$80k" / "80K" / "$1.2M" / "80 000"
+    if not str then return nil end
+    local cleaned = tostring(str):gsub("[%$%s,]", "")
+    return parseNumber(cleaned)
+end
+
+-- ==========================================================
+-- BALANCE
+-- ==========================================================
+local function getBalance()
+    local playerGui = LP:FindFirstChild("PlayerGui")
+    local tossHud = playerGui and playerGui:FindFirstChild("TossHud")
+    local idle = tossHud and tossHud:FindFirstChild("Idle")
+    local stats = idle and idle:FindFirstChild("Stats")
+    local cash = stats and stats:FindFirstChild("Cash")
+    local number = cash and cash:FindFirstChild("Number")
+    local value = number and number:FindFirstChild("Value")
+    if value and value:IsA("TextLabel") then
+        return parseNumber(value.Text)
+    end
+    return nil
+end
+
+-- ==========================================================
+-- UPGRADE BUTTON / PRICE
+-- ==========================================================
+local function getUpgradeInfo()
+    local fx = workspace:FindFirstChild("CurlFX")
+    if not fx then return nil end
+
+    for _, curl in ipairs(fx:GetChildren()) do
+        local upgradeBtn = curl:FindFirstChild("UpgradeButton")
+        if upgradeBtn then
+            local priceAnchor = upgradeBtn:FindFirstChild("PriceAnchor")
+            local price = priceAnchor and priceAnchor:FindFirstChild("Price")
+            local holder = price and price:FindFirstChild("Holder")
+            local priceLabel = holder and holder:FindFirstChild("Price")
+            if priceLabel and priceLabel:IsA("TextLabel") then
+                local priceNum = parsePrice(priceLabel.Text)
+                local part = upgradeBtn:IsA("BasePart") and upgradeBtn
+                    or (upgradeBtn:IsA("Model") and upgradeBtn.PrimaryPart)
+                    or upgradeBtn:FindFirstChildWhichIsA("BasePart", true)
+                return {
+                    curl = curl,
+                    upgradeButton = upgradeBtn,
+                    part = part,
+                    price = priceNum,
+                    priceText = priceLabel.Text,
+                }
+            end
+        end
+    end
+    return nil
+end
+
+-- ==========================================================
 -- STATES
 -- ==========================================================
 local isFlying = false
@@ -36,10 +111,19 @@ local noclipConnection = nil
 
 local farmPowerActive = false
 local farmPowerThread = nil
+local farmPowerUpgrading = false
+local farmPowerConnections = {}
 
 -- ==========================================================
--- FARM POWER
+-- FARM POWER (обновлённая версия с апгрейдом)
 -- ==========================================================
+local function clearFarmPowerConnections()
+    for _, conn in ipairs(farmPowerConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(farmPowerConnections)
+end
+
 local function getMyPlot()
     local map = workspace:FindFirstChild("Map")
     if not map then return nil end
@@ -68,11 +152,14 @@ local function getMyPlot()
 end
 
 local function stopFarmPower()
+    farmPowerActive = false
+    farmPowerUpgrading = false
+    clearFarmPowerConnections()
+
     if farmPowerThread then
         pcall(function() task.cancel(farmPowerThread) end)
         farmPowerThread = nil
     end
-    farmPowerActive = false
 
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     local act = remotes and remotes:FindFirstChild("Act")
@@ -98,6 +185,123 @@ local function vimClickGui(button)
     task.wait(0.1)
 end
 
+local runFarmPowerLoop
+
+local function doUpgradeAndRestart(upgradeInfo)
+    if farmPowerUpgrading then return end
+    farmPowerUpgrading = true
+    farmPowerActive = false
+    clearFarmPowerConnections()
+
+    if farmPowerThread then
+        pcall(function() task.cancel(farmPowerThread) end)
+        farmPowerThread = nil
+    end
+
+    -- телепорт к UpgradeButton
+    local char = LP.Character
+    if char and char:FindFirstChild("HumanoidRootPart") and upgradeInfo and upgradeInfo.part then
+        char.HumanoidRootPart.CFrame = upgradeInfo.part.CFrame + Vector3.new(0, 3, 0)
+    end
+
+    task.wait(0.8) -- даём игре «увидеть» нас у кнопки
+
+    if not farmPowerUpgrading then return end
+    farmPowerUpgrading = false
+    runFarmPowerLoop()
+end
+
+runFarmPowerLoop = function()
+    clearFarmPowerConnections()
+    if farmPowerThread then
+        pcall(function() task.cancel(farmPowerThread) end)
+        farmPowerThread = nil
+    end
+
+    farmPowerActive = true
+    farmPowerThread = task.spawn(function()
+        local playerGui = LP:WaitForChild("PlayerGui")
+        local lastClicked = nil
+        local lastClickTime = 0
+        local CLICK_COOLDOWN = 0.6 -- минимум 0.6 сек между кликами
+        local LAST_UPGRADE_CHECK = 0
+        local UPGRADE_CHECK_EVERY = 1.0 -- раз в секунду проверяем цену
+
+        local function tryClick(button)
+            if not farmPowerActive then return end
+            if not button or button == lastClicked then return end
+            if not button.Parent then return end
+            if os.clock() - lastClickTime < CLICK_COOLDOWN then return end
+            lastClicked = button
+            lastClickTime = os.clock()
+            task.wait(0.1) -- даём кнопке «устояться» после появления
+            if not farmPowerActive then return end
+            vimClickGui(button)
+            print("[FarmPower] Клик по Lift.Button (VIM)")
+        end
+
+        local function checkChain()
+            if not farmPowerActive then return end
+            local curlHud = playerGui:FindFirstChild("CurlHud")
+            if not curlHud then return end
+            local lift = curlHud:FindFirstChild("Lift")
+            if not lift then return end
+            local button = lift:FindFirstChild("Button")
+            if button then tryClick(button) end
+        end
+
+        checkChain()
+
+        local guiConn = playerGui.ChildAdded:Connect(function(child)
+            if not farmPowerActive then return end
+            if child.Name == "CurlHud" then
+                checkChain()
+                local hudConn = child.ChildAdded:Connect(function(sub)
+                    if not farmPowerActive then return end
+                    if sub.Name == "Lift" then
+                        local btn = sub:FindFirstChild("Button")
+                        if btn then tryClick(btn) end
+                        local liftConn = sub.ChildAdded:Connect(function(b)
+                            if not farmPowerActive then return end
+                            if b.Name == "Button" then tryClick(b) end
+                        end)
+                        table.insert(farmPowerConnections, liftConn)
+                    end
+                end)
+                table.insert(farmPowerConnections, hudConn)
+            end
+        end)
+        table.insert(farmPowerConnections, guiConn)
+
+        while farmPowerActive do
+            local curlHud = playerGui:FindFirstChild("CurlHud")
+            local lift = curlHud and curlHud:FindFirstChild("Lift")
+            local button = lift and lift:FindFirstChild("Button")
+            if button then tryClick(button) end
+
+            -- проверка цены апгрейда
+            if os.clock() - LAST_UPGRADE_CHECK >= UPGRADE_CHECK_EVERY then
+                LAST_UPGRADE_CHECK = os.clock()
+                local balance = getBalance()
+                local info = getUpgradeInfo()
+                if balance and info and info.price and balance >= info.price then
+                    print(string.format(
+                        "[FarmPower] Апгрейд: баланс %s >= цена %s (%s)",
+                        tostring(balance), tostring(info.price), tostring(info.priceText)
+                    ))
+                    farmPowerActive = false
+                    task.defer(function()
+                        doUpgradeAndRestart(info)
+                    end)
+                    break
+                end
+            end
+
+            task.wait(0.2)
+        end
+    end)
+end
+
 local function startFarmPower()
     local plot = getMyPlot()
     if not plot then warn("[FarmPower] Не найден плот с Curl.Base") return false end
@@ -113,68 +317,12 @@ local function startFarmPower()
     end
 
     char.HumanoidRootPart.CFrame = base.CFrame + Vector3.new(0, 3, 0)
-
-    farmPowerActive = true
-    farmPowerThread = task.spawn(function()
-        local playerGui = LP:WaitForChild("PlayerGui")
-        local lastClicked = nil
-        local lastClickTime = 0
-        local CLICK_COOLDOWN = 0.6 -- минимум 0.6 сек между кликами
-
-        local function tryClick(button)
-            if not button or button == lastClicked then return end
-            if not button.Parent then return end
-            if os.clock() - lastClickTime < CLICK_COOLDOWN then return end
-            lastClicked = button
-            lastClickTime = os.clock()
-            task.wait(0.1) -- даём кнопке «устояться» после появления
-            vimClickGui(button)
-            print("[FarmPower] Клик по Lift.Button (VIM)")
-        end
-
-        local function checkChain()
-            local curlHud = playerGui:FindFirstChild("CurlHud")
-            if not curlHud then return end
-            local lift = curlHud:FindFirstChild("Lift")
-            if not lift then return end
-            local button = lift:FindFirstChild("Button")
-            if button then tryClick(button) end
-        end
-
-        checkChain()
-
-        playerGui.ChildAdded:Connect(function(child)
-            if not farmPowerActive then return end
-            if child.Name == "CurlHud" then
-                checkChain()
-                child.ChildAdded:Connect(function(sub)
-                    if not farmPowerActive then return end
-                    if sub.Name == "Lift" then
-                        local btn = sub:FindFirstChild("Button")
-                        if btn then tryClick(btn) end
-                        sub.ChildAdded:Connect(function(b)
-                            if not farmPowerActive then return end
-                            if b.Name == "Button" then tryClick(b) end
-                        end)
-                    end
-                end)
-            end
-        end)
-
-        while farmPowerActive do
-            local curlHud = playerGui:FindFirstChild("CurlHud")
-            local lift = curlHud and curlHud:FindFirstChild("Lift")
-            local button = lift and lift:FindFirstChild("Button")
-            if button then tryClick(button) end
-            task.wait(0.2)
-        end
-    end)
-
+    runFarmPowerLoop()
     return true
 end
 
 local function toggleFarmPower()
-    if farmPowerActive then
+    if farmPowerActive or farmPowerUpgrading then
         stopFarmPower()
         print("[FarmPower] Остановлено")
     else
@@ -408,7 +556,7 @@ minimizeBtn.MouseButton1Click:Connect(function()
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-    if farmPowerActive then stopFarmPower() end
+    if farmPowerActive or farmPowerUpgrading then stopFarmPower() end
     screenGui:Destroy()
 end)
 
