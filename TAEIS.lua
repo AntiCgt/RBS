@@ -24,6 +24,7 @@ local CONFIG = {
     DimText     = Color3.fromRGB(150, 150, 150),
     LineColor   = Color3.fromRGB(38, 38, 38),
 }
+local CLICK_OFFSET = Vector2.new(0, 15)
 
 -- ==========================================================
 -- STATES
@@ -84,16 +85,17 @@ local function vimClickGui(button)
     if not button or not button.Parent then return end
     local pos = button.AbsolutePosition
     local size = button.AbsoluteSize
-    local clickX = pos.X + size.X * 0.5
-    local clickY = pos.Y + size.Y * 0.5
+    -- берём точку в нижней части кнопки + оффсет
+    local clickX = pos.X + size.X * 0.5 + CLICK_OFFSET.X
+    local clickY = pos.Y + size.Y * 0.75 + CLICK_OFFSET.Y
 
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
-        task.wait(0.15)  -- держим кнопку нажатой чуть дольше
+        task.wait(0.15)
         VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
     end)
 
-    task.wait(0.1) -- пауза после клика
+    task.wait(0.1)
 end
 
 local function startFarmPower()
