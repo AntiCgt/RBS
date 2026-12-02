@@ -187,6 +187,29 @@ end
 
 local runFarmPowerLoop
 
+local function triggerUpgradeInteract(upgradeInfo)
+    if not upgradeInfo or not upgradeInfo.upgradeButton then return end
+
+    -- 1) Если внутри UpgradeButton есть ProximityPrompt — пробуем сработать напрямую
+    local prompt = upgradeInfo.upgradeButton:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and type(fireproximityprompt) == "function" then
+        pcall(function()
+            fireproximityprompt(prompt)
+        end)
+    end
+
+    -- 2) Эмулируем нажатие и удержание клавиши E через VirtualInputManager
+    local holdTime = (prompt and prompt.HoldDuration and prompt.HoldDuration > 0)
+        and (prompt.HoldDuration + 0.15)
+        or 0.25
+
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+        task.wait(holdTime)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+    end)
+end
+
 local function doUpgradeAndRestart(upgradeInfo)
     if farmPowerUpgrading then return end
     farmPowerUpgrading = true
@@ -204,7 +227,12 @@ local function doUpgradeAndRestart(upgradeInfo)
         char.HumanoidRootPart.CFrame = upgradeInfo.part.CFrame + Vector3.new(0, 3, 0)
     end
 
-    task.wait(0.8) -- даём игре «увидеть» нас у кнопки
+    task.wait(0.35) -- даём серверу/клиенту обновить позицию и показать ProximityPrompt
+    if not farmPowerUpgrading then return end
+
+    triggerUpgradeInteract(upgradeInfo)
+
+    task.wait(0.45) -- ждём применения апгрейда
 
     if not farmPowerUpgrading then return end
     farmPowerUpgrading = false
