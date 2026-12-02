@@ -101,6 +101,7 @@ local function getUpgradeInfo()
     end
     return nil
 end
+
 -- ==========================================================
 -- STATES
 -- ==========================================================
@@ -117,11 +118,22 @@ local farmPowerConnections = {}
 -- ==========================================================
 -- FARM POWER (обновлённая версия с апгрейдом)
 -- ==========================================================
+local startFarmPower
+local runFarmPowerLoop
+
 local function clearFarmPowerConnections()
     for _, conn in ipairs(farmPowerConnections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(farmPowerConnections)
+end
+
+local function exitBench()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local act = remotes and remotes:FindFirstChild("Act")
+    if act then
+        pcall(function() act:FireServer("bench", false) end)
+    end
 end
 
 local function getMyPlot()
@@ -161,11 +173,7 @@ local function stopFarmPower()
         farmPowerThread = nil
     end
 
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-    local act = remotes and remotes:FindFirstChild("Act")
-    if act then
-        pcall(function() act:FireServer("bench", false) end)
-    end
+    exitBench()
 end
 
 local function vimClickGui(button)
@@ -184,8 +192,6 @@ local function vimClickGui(button)
 
     task.wait(0.1)
 end
-
-local runFarmPowerLoop
 
 local function triggerUpgradeInteract(upgradeInfo)
     if not upgradeInfo or not upgradeInfo.upgradeButton then return end
@@ -221,6 +227,10 @@ local function doUpgradeAndRestart(upgradeInfo)
         farmPowerThread = nil
     end
 
+    -- выходим из качалки перед телепортом к апгрейду
+    exitBench()
+    task.wait(0.15)
+
     -- телепорт к UpgradeButton
     local char = LP.Character
     if char and char:FindFirstChild("HumanoidRootPart") and upgradeInfo and upgradeInfo.part then
@@ -236,7 +246,11 @@ local function doUpgradeAndRestart(upgradeInfo)
 
     if not farmPowerUpgrading then return end
     farmPowerUpgrading = false
-    startFarmPower() -- возвращаем персонажа на Curl.Base и продолжаем фарм
+    if type(startFarmPower) == "function" then
+        startFarmPower() -- возвращаем персонажа на Curl.Base и продолжаем фарм
+    else
+        warn("[FarmPower] startFarmPower не определена!")
+    end
 end
 
 runFarmPowerLoop = function()
@@ -340,7 +354,7 @@ runFarmPowerLoop = function()
     end)
 end
 
-local function startFarmPower()
+startFarmPower = function()
     local plot = getMyPlot()
     if not plot then warn("[FarmPower] Не найден плот с Curl.Base") return false end
 
