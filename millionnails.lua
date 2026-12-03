@@ -112,7 +112,6 @@ local function getPackStatus()
     local label = pack and pack:FindFirstChild("PackLabel")
     
     if label and label:IsA("TextLabel") then
-        -- Парсим числа вида "5/25" (игнорируя возможные пробелы или доп. текст)
         local curStr, maxStr = label.Text:match("(%d+)%s*/%s*(%d+)")
         if curStr and maxStr then
             return tonumber(curStr), tonumber(maxStr)
@@ -126,7 +125,6 @@ local function handleSellAndReturn()
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
 
-    -- Сохраняем позицию до телепортации на продажу
     local savedCFrame = hrp.CFrame
 
     local map = workspace:FindFirstChild("Map")
@@ -141,7 +139,6 @@ local function handleSellAndReturn()
 
     local targetCFrame = ring:IsA("BasePart") and ring.CFrame or ring:GetPivot()
 
-    -- Ждем, пока рюкзак не станет 0/X (или пока не выключен автофарм)
     local timeout = 0
     while isAutoFarm and timeout < 150 do
         local cur, _ = getPackStatus()
@@ -149,7 +146,6 @@ local function handleSellAndReturn()
             break
         end
         
-        -- Держим игрока в зоне CashierRing (с небольшим смещением вверх, чтобы не застрять)
         if LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then
             LP.Character.HumanoidRootPart.CFrame = targetCFrame + Vector3.new(0, 3, 0)
         end
@@ -159,13 +155,19 @@ local function handleSellAndReturn()
     end
 
     task.wait(0.2)
-    -- Возвращаемся обратно на точку фарма
     if LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then
         LP.Character.HumanoidRootPart.CFrame = savedCFrame
     end
-    task.wait(0.3) -- Небольшая пауза, чтобы прогрузились объекты L0
+    task.wait(0.3)
 end
 
+-- Проверка, что координата (только X или Z) оканчивается на .5
+local function isHalfCoordinate(num)
+    if type(num) ~= "number" then return false end
+    return math.abs((num * 2) - math.round(num * 2)) < 1e-4
+end
+
+-- Общая позиция объекта (используется для сортировки и телепорта к L1/L2)
 local function getObjectPosition(obj)
     if obj:IsA("BasePart") then
         return obj.Position
@@ -178,14 +180,41 @@ local function getObjectPosition(obj)
     return nil
 end
 
--- Получаем список всех гвоздей в L0
+-- Возвращает валидную позицию гвоздя, где X и Z оканчиваются на .5 (Y не проверяется)
+local function getValidNailPosition(obj)
+    if obj:IsA("BasePart") then
+        local p = obj.Position
+        if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+            return p
+        end
+        return nil
+    elseif obj:IsA("Model") then
+        if obj.PrimaryPart then
+            local p = obj.PrimaryPart.Position
+            if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+                return p
+            end
+        end
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("BasePart") then
+                local p = desc.Position
+                if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+                    return p
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Получаем список только настоящих гвоздей в L0
 local function getNailsInL0()
     local nails = {}
     local field = workspace:FindFirstChild("Field")
     local l0 = field and field:FindFirstChild("L0")
     if l0 then
         for _, child in ipairs(l0:GetChildren()) do
-            if child.Name == "MN_Nail" then
+            if child.Name == "MN_Nail" and getValidNailPosition(child) ~= nil then
                 table.insert(nails, child)
             end
         end
@@ -204,7 +233,6 @@ local function teleportToLODObject()
     local shortestDist = math.huge
     local myPos = hrp.Position
 
-    -- Сначала проверяем L1 (ближний LOD), затем L2 (дальний LOD)
     for _, folderName in ipairs({"L1", "L2"}) do
         local folder = field:FindFirstChild(folderName)
         if folder then
@@ -219,7 +247,7 @@ local function teleportToLODObject()
                 end
             end
         end
-        if bestPos then break end -- Если нашли в L1, в L2 можно не лететь
+        if bestPos then break end
     end
 
     if bestPos then
@@ -234,24 +262,21 @@ local function startAutoFarmLoop()
         local hitRemote = ReplicatedStorage:WaitForChild("MN_Shared"):WaitForChild("Remotes"):WaitForChild("Hit")
 
         while isAutoFarm do
-            -- 1. Проверка заполненности рюкзака (например 25/25)
             local curPack, maxPack = getPackStatus()
             if curPack and maxPack and maxPack > 0 and curPack >= maxPack then
                 handleSellAndReturn()
                 continue
             end
 
-            -- 2. Поиск гвоздей в L0
             local nails = getNailsInL0()
 
             if #nails > 0 then
-                -- Сортируем от ближайшего к дальнему для удобства
                 local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
                 if hrp then
                     local pPos = hrp.Position
                     table.sort(nails, function(a, b)
-                        local posA = getObjectPosition(a) or Vector3.zero
-                        local posB = getObjectPosition(b) or Vector3.zero
+                        local posA = getValidNailPosition(a) or Vector3.zero
+                        local posB = getValidNailPosition(b) or Vector3.zero
                         return (posA - pPos).Magnitude < (posB - pPos).Magnitude
                     end)
                 end
@@ -259,15 +284,13 @@ local function startAutoFarmLoop()
                 for _, nail in ipairs(nails) do
                     if not isAutoFarm then break end
 
-                    -- Повторно проверяем рюкзак перед каждым ударом
                     local c, m = getPackStatus()
                     if c and m and m > 0 and c >= m then
                         break
                     end
 
-                    -- Проверяем, что гвоздь еще существует в L0
                     if nail and nail.Parent then
-                        local pos = getObjectPosition(nail)
+                        local pos = getValidNailPosition(nail)
                         if pos then
                             hitCounter += 1
                             hitRemote:FireServer(pos.X, pos.Z, hitCounter)
@@ -276,10 +299,9 @@ local function startAutoFarmLoop()
                     end
                 end
             else
-                -- 3. Если в L0 пусто — телепортируемся к L1/L2, чтобы игра перевела модели в L0
                 local teleported = teleportToLODObject()
                 if teleported then
-                    task.wait(0.4) -- Ждем переключения LOD (L1/L2 -> L0)
+                    task.wait(0.4)
                 else
                     task.wait(0.5)
                 end
@@ -315,7 +337,7 @@ main.AnchorPoint = Vector2.new(0.5, 0.5)
 main.Position = UDim2.fromScale(0.5, 0.5)
 main.BackgroundColor3 = CONFIG.BgColor
 main.BorderSizePixel = 0
-main.Visible = true -- СРАЗУ ВИДИМО БЕЗ КЛЮЧА
+main.Visible = true
 main.Active = true
 main.Parent = screenGui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
@@ -434,7 +456,6 @@ floatBtn.MouseButton1Click:Connect(function()
     floatBtn.Visible = false
 end)
 
--- Dragging logic
 do
     local dragging, dragStart, startPos
     floatBtn.InputBegan:Connect(function(input)
@@ -511,9 +532,6 @@ contentLayout.Padding = UDim.new(0, 8)
 contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
 contentLayout.Parent = content
 
--- ==========================================================
--- UI ELEMENT BUILDERS (BUTTON, TOGGLE, INPUT)
--- ==========================================================
 local function createButton(parent, name, callback)
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(1, 0, 0, 36)
@@ -661,9 +679,6 @@ local function createInput(parent, placeholder, defaultText, callback)
     return frame
 end
 
--- ==========================================================
--- TABS & PAGES SETUP
--- ==========================================================
 local tabButtons = {}
 local tabPages = {}
 
@@ -743,10 +758,6 @@ local function addTab(name)
     tabPages[index] = page
     return page
 end
-
--- ==========================================================
--- POPULATING TABS
--- ==========================================================
 
 -- Вкладка 1: Auto Farm
 local farmPage = addTab("Auto Farm")
