@@ -180,20 +180,7 @@ local function isHalfCoordinate(num)
     return math.abs((num * 2) - math.round(num * 2)) < 1e-4
 end
 
--- Общая позиция объекта (используется для телепорта к L1/L2)
-local function getObjectPosition(obj)
-    if obj:IsA("BasePart") then
-        return obj.Position
-    elseif obj:IsA("Model") then
-        if obj.PrimaryPart then
-            return obj.PrimaryPart.Position
-        end
-        return obj:GetPivot().Position
-    end
-    return nil
-end
-
--- Возвращает валидную позицию гвоздя, где X и Z оканчиваются на .5 (Y не проверяется)
+-- Возвращает валидную позицию объекта, где X и Z оканчиваются на .5 (Y не проверяется)
 local function getValidNailPosition(obj)
     if obj:IsA("BasePart") then
         local p = obj.Position
@@ -235,7 +222,7 @@ local function getNailsInL0()
     return nails
 end
 
--- Ищем ближайший объект в L1 или L2 для прогрузки чанка/LOD
+-- Ищем ближайший валидный объект (с .5 по X и Z) в L1 или L2 для прогрузки чанка/LOD
 local function teleportToLODObject()
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -250,7 +237,7 @@ local function teleportToLODObject()
         local folder = field:FindFirstChild(folderName)
         if folder then
             for _, obj in ipairs(folder:GetChildren()) do
-                local pos = getObjectPosition(obj)
+                local pos = getValidNailPosition(obj)
                 if pos then
                     local dist = (pos - myPos).Magnitude
                     if dist < shortestDist then
@@ -264,7 +251,7 @@ local function teleportToLODObject()
     end
 
     if bestPos then
-        hrp.CFrame = CFrame.new(bestPos + Vector3.new(0, 5, 0))
+        teleportToPos(bestPos)
         return true
     end
     return false
@@ -305,7 +292,6 @@ local function startAutoFarmLoop()
                     if nail and nail.Parent then
                         local pos = getValidNailPosition(nail)
                         if pos then
-                            -- Телепортируемся к гвоздю перед отправкой пакета, чтобы пройти серверную проверку дистанции
                             teleportToPos(pos)
                             RunService.Heartbeat:Wait()
 
@@ -509,7 +495,7 @@ do
         end
     end)
     UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
             main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
         end
