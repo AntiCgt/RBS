@@ -17,6 +17,6 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/head
 ```
 
 obby but you get tinier every stage
-``lua
+```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/obygtes.lua"))()
 ```
