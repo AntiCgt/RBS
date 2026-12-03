@@ -7,36 +7,102 @@ local playerGui = player:WaitForChild("PlayerGui")
 local mainUI = playerGui:WaitForChild("MainUI")
 
 -- ==========================================
--- 1. МЕНЯЕМ ТЕКСТ В МАГАЗИНЕ НА "Owned"
+-- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ КНОПОК И ЛЕЙБЛОВ
 -- ==========================================
-local function setOwnedLabel(pathGetter)
+local function disconnectSignals(obj)
+	if typeof(getconnections) == "function" and obj then
+		for _, sigName in ipairs({
+			"MouseButton1Click",
+			"MouseButton1Down",
+			"MouseButton1Up",
+			"Activated",
+			"InputBegan",
+		}) do
+			local ok, conns = pcall(function()
+				return obj[sigName]
+			end)
+			if ok and conns then
+				local found, list = pcall(getconnections, conns)
+				if found and list then
+					for _, conn in ipairs(list) do
+						conn:Disable()
+					end
+				end
+			end
+		end
+		return true
+	end
+	return false
+end
+
+local function neutralizeButton(btn, onClickCallback)
+	if not btn then return end
+	local disabled = disconnectSignals(btn)
+	if disabled then
+		if onClickCallback and (btn:IsA("GuiButton") or btn:IsA("TextButton") or btn:IsA("ImageButton")) then
+			btn.Activated:Connect(onClickCallback)
+		end
+	else
+		local newBtn = btn:Clone()
+		newBtn.Name = btn.Name
+		newBtn.Parent = btn.Parent
+		btn:Destroy()
+		if onClickCallback and (newBtn:IsA("GuiButton") or newBtn:IsA("TextButton") or newBtn:IsA("ImageButton")) then
+			newBtn.Activated:Connect(onClickCallback)
+		end
+		return newBtn
+	end
+	return btn
+end
+
+-- ==========================================
+-- 1. МЕНЯЕМ ТЕКСТ НА "Owned" И ОТВЯЗЫВАЕМ BUY
+-- ==========================================
+local function setupShopFlyItem(buyGetter)
 	task.spawn(function()
-		local ok, label = pcall(pathGetter)
-		if ok and label and label:IsA("TextLabel") then
+		local ok, buyObj = pcall(buyGetter)
+		if not ok or not buyObj then return end
+
+		-- Отключаем события на самом Buy и на родительской карточке
+		disconnectSignals(buyObj)
+		if buyObj.Parent then
+			disconnectSignals(buyObj.Parent)
+		end
+
+		local face = buyObj:FindFirstChild("Face")
+		local row = face and face:FindFirstChild("Row")
+		local label = row and row:FindFirstChild("Label")
+
+		if face then disconnectSignals(face) end
+		if row then disconnectSignals(row) end
+
+		if label and label:IsA("TextLabel") then
+			disconnectSignals(label)
 			label.Text = "Owned"
-			-- Не даём скриптам игры вернуть цену обратно
 			label:GetPropertyChangedSignal("Text"):Connect(function()
 				if label.Text ~= "Owned" then
 					label.Text = "Owned"
 				end
 			end)
 		end
+
+		-- Если Buy — кнопка, убираем старые коннекты покупки, чтобы окно доната не открывалось
+		if buyObj:IsA("GuiButton") then
+			neutralizeButton(buyObj, nil)
+		end
 	end)
 end
 
-setOwnedLabel(function()
+setupShopFlyItem(function()
 	return mainUI:WaitForChild("ShopWindow")
 		:WaitForChild("Body")
 		:WaitForChild("Page")
 		:WaitForChild("Hero")
 		:WaitForChild("Slide_fly")
 		:WaitForChild("Buy")
-		:WaitForChild("Face")
-		:WaitForChild("Row")
-		:WaitForChild("Label")
 end)
 
-setOwnedLabel(function()
+setupShopFlyItem(function()
 	return mainUI:WaitForChild("ShopWindow")
 		:WaitForChild("Body")
 		:WaitForChild("Page")
@@ -44,9 +110,6 @@ setOwnedLabel(function()
 		:WaitForChild("Grid")
 		:WaitForChild("fly")
 		:WaitForChild("Buy")
-		:WaitForChild("Face")
-		:WaitForChild("Row")
-		:WaitForChild("Label")
 end)
 
 -- ==========================================
@@ -144,43 +207,18 @@ local function toggleFly()
 	end
 end
 
--- Сброс полёта при респавне персонажа
 player.CharacterAdded:Connect(function()
 	stopFly()
 end)
 
 -- ==========================================
--- 3. ПЕРЕХВАТ КНОПКИ HUD->RightTitles->Fly->Button
+-- 3. ПЕРЕХВАТ КНОПКИ HUD->RightTiles->Fly->Button
 -- ==========================================
-local flyButton = mainUI:WaitForChild("HUD")
+local flyHolder = mainUI:WaitForChild("HUD")
 	:WaitForChild("RightTiles")
 	:WaitForChild("Fly")
-	:WaitForChild("Button")
 
-local function disableOldConnections(btn)
-	if typeof(getconnections) == "function" then
-		for _, sigName in ipairs({"MouseButton1Click", "MouseButton1Down", "Activated"}) do
-			local ok, conns = pcall(getconnections, btn[sigName])
-			if ok and conns then
-				for _, conn in ipairs(conns) do
-					conn:Disable()
-				end
-			end
-		end
-		return true
-	end
-	return false
-end
+local flyButton = flyHolder:WaitForChild("Button")
 
-if disableOldConnections(flyButton) then
-	-- Старые сигналы покупки отключены, вешаем свой клик
-	flyButton.Activated:Connect(toggleFly)
-else
-	-- Запасной вариант: заменяем кнопку чистым клоном без привязок игры
-	local newButton = flyButton:Clone()
-	newButton.Name = flyButton.Name
-	newButton.Parent = flyButton.Parent
-	flyButton:Destroy()
-
-	newButton.Activated:Connect(toggleFly)
-end
+disconnectSignals(flyHolder)
+neutralizeButton(flyButton, toggleFly)
