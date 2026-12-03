@@ -45,7 +45,7 @@ local isAutoUpgrade = false
 local upgradeInterval = 3 -- Интервал отправки апгрейдов (сек)
 local hitCounter = 0 -- Счетчик ударов (третий аргумент в Hit)
 local farmDelay = 0.05 -- Задержка между отправкой пакетов (сек)
-local tpOffset = Vector3.new(0, 3.5, 0) -- Смещение игрока относительно гвоздя при телепортации
+local tpOffset = Vector3.new(0, 3.5, 0) -- Смещение игрока над гвоздем при телепортации
 local desiredSpeed = 16
 local desiredJump = 50
 
@@ -146,22 +146,37 @@ end
 -- ==========================================================
 local function isIgnored60000(pos)
     if not pos then return true end
-    -- Игнорируем любые координаты в районе 60000 по X или Z
     if math.abs(pos.X - 60000) < 500 or math.abs(pos.Z - 60000) < 500 then
         return true
     end
     return false
 end
 
+-- Проверка, что координата (X или Z) оканчивается на .5
+local function isHalfCoordinate(num)
+    if type(num) ~= "number" then return false end
+    return math.abs((num * 2) - math.round(num * 2)) < 1e-4
+end
+
+-- Проверка валидности гвоздя: Y == 1.25, X и Z с окончанием .5, не в районе 60000
+local function isValidPos(p)
+    if not p then return false end
+    if isIgnored60000(p) then return false end
+    if math.abs(p.Y - 1.25) > 0.05 then return false end
+    return isHalfCoordinate(p.X) and isHalfCoordinate(p.Z)
+end
+
 local function teleportToPos(pos)
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp or not pos or isIgnored60000(pos) then return false end
+    if not hrp or not isValidPos(pos) then return false end
 
-    local targetPos = pos + tpOffset
+    local tpTarget = pos + tpOffset
+    local lookTarget = Vector3.new(pos.X, tpTarget.Y, pos.Z + 1)
+
     hrp.AssemblyLinearVelocity = Vector3.zero
     hrp.AssemblyAngularVelocity = Vector3.zero
-    hrp.CFrame = CFrame.lookAt(targetPos, Vector3.new(pos.X, targetPos.Y, pos.Z))
+    hrp.CFrame = CFrame.lookAt(tpTarget, lookTarget)
     return true
 end
 
@@ -221,20 +236,7 @@ local function handleSellAndReturn()
     task.wait(0.3)
 end
 
--- Проверка, что координата (только X или Z) оканчивается на .5
-local function isHalfCoordinate(num)
-    if type(num) ~= "number" then return false end
-    return math.abs((num * 2) - math.round(num * 2)) < 1e-4
-end
-
--- Проверка позиции: X и Z с окончанием на .5 и не рядом с 60000
-local function isValidPos(p)
-    if not p then return false end
-    if isIgnored60000(p) then return false end
-    return isHalfCoordinate(p.X) and isHalfCoordinate(p.Z)
-end
-
--- Возвращает валидную позицию объекта, где X и Z оканчиваются на .5 (Y не проверяется)
+-- Возвращает валидную позицию объекта, где Y == 1.25, а X и Z оканчиваются на .5
 local function getValidNailPosition(obj)
     if obj:IsA("BasePart") then
         local p = obj.Position
@@ -276,7 +278,7 @@ local function getNailsInL0()
     return nails
 end
 
--- Ищем ближайший валидный объект (с .5 по X и Z, не 60000) в L1 или L2 для прогрузки чанка/LOD
+-- Ищем ближайший валидный объект (Y == 1.25, .5 по X и Z, не 60000) в L1 или L2 для прогрузки чанка/LOD
 local function teleportToLODObject()
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -344,7 +346,7 @@ local function startAutoFarmLoop()
 
                     if nail and nail.Parent then
                         local pos = getValidNailPosition(nail)
-                        if pos and not isIgnored60000(pos) then
+                        if pos then
                             if teleportToPos(pos) then
                                 RunService.Heartbeat:Wait()
 
