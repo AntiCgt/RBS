@@ -10,7 +10,7 @@ local LP = Players.LocalPlayer
 -- CONFIGURATION
 -- ==========================================================
 local CONFIG = {
-    Title       = "In This World🌍",
+    Title       = "obygtes⬇️",
     Size        = UDim2.fromScale(0.42, 0.55),
     MinSize     = Vector2.new(320, 260),
     MaxSize     = Vector2.new(620, 480),
@@ -291,7 +291,7 @@ floatBtn.Size = UDim2.fromOffset(48, 48)
 floatBtn.AnchorPoint = Vector2.new(1, 0)
 floatBtn.Position = UDim2.new(1, -20, 0, 20)
 floatBtn.BackgroundColor3 = CONFIG.PanelColor
-floatBtn.Text = "🌍"
+floatBtn.Text = "⬇️"
 floatBtn.TextColor3 = CONFIG.AccentColor
 floatBtn.Font = Enum.Font.GothamBold
 floatBtn.TextSize = 24
@@ -392,7 +392,8 @@ local contentPadding = Instance.new("UIPadding")
 contentPadding.PaddingTop = UDim.new(0, 12)
 contentPadding.PaddingLeft = UDim.new(0, 12)
 contentPadding.PaddingRight = UDim.new(0, 12)
-content.Parent = content
+contentPadding.PaddingBottom = UDim.new(0, 12)
+contentPadding.Parent = content
 
 local contentLayout = Instance.new("UIListLayout")
 contentLayout.Padding = UDim.new(0, 8)
@@ -538,7 +539,8 @@ for i, tabInfo in ipairs(TABS) do
 
     local page = Instance.new("Frame")
     page.Name = "Page_" .. tabInfo.Name
-    page.Size = UDim2.new(1, 0, 1, 0)
+    page.Size = UDim2.new(1, 0, 0, 0)
+    page.AutomaticSize = Enum.AutomaticSize.Y
     page.BackgroundTransparency = 1
     page.Visible = false
     page.Parent = content
