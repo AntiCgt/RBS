@@ -24,6 +24,16 @@ local CONFIG = {
     LineColor   = Color3.fromRGB(38, 38, 38),
 }
 
+local UPGRADES = {
+    "Pack",
+    "Hammer_Swing",
+    "Hammer_Power",
+    "Combo",
+    "NailValue",
+    "Luck",
+    "TileBonus",
+}
+
 -- ==========================================================
 -- STATES & SETTINGS
 -- ==========================================================
@@ -31,6 +41,8 @@ local isFlying = false
 local flyConnection = nil
 
 local isAutoFarm = false
+local isAutoUpgrade = false
+local upgradeInterval = 3 -- Интервал отправки апгрейдов (сек)
 local hitCounter = 0 -- Счетчик ударов (третий аргумент в Hit)
 local farmDelay = 0.05 -- Задержка между отправкой пакетов (сек)
 local tpOffset = Vector3.new(0, 3.5, 0) -- Смещение игрока относительно гвоздя при телепортации
@@ -104,12 +116,47 @@ RunService.Heartbeat:Connect(function()
 end)
 
 -- ==========================================================
+-- FUNCTIONS: AUTO UPGRADE
+-- ==========================================================
+local function startAutoUpgradeLoop()
+    task.spawn(function()
+        local remotesFolder = ReplicatedStorage:WaitForChild("MN_Shared"):WaitForChild("Remotes")
+        local buyUpgradeRemote = remotesFolder:WaitForChild("BuyUpgrade")
+
+        while isAutoUpgrade do
+            for _, upgradeName in ipairs(UPGRADES) do
+                if not isAutoUpgrade then break end
+                pcall(function()
+                    buyUpgradeRemote:FireServer(upgradeName)
+                end)
+                task.wait(0.05)
+            end
+
+            local elapsed = 0
+            while isAutoUpgrade and elapsed < upgradeInterval do
+                task.wait(0.1)
+                elapsed += 0.1
+            end
+        end
+    end)
+end
+
+-- ==========================================================
 -- FUNCTIONS: AUTO FARM & AUTO SELL
 -- ==========================================================
+local function isIgnored60000(pos)
+    if not pos then return true end
+    -- Игнорируем любые координаты в районе 60000 по X или Z
+    if math.abs(pos.X - 60000) < 500 or math.abs(pos.Z - 60000) < 500 then
+        return true
+    end
+    return false
+end
+
 local function teleportToPos(pos)
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp or not pos then return false end
+    if not hrp or not pos or isIgnored60000(pos) then return false end
 
     local targetPos = pos + tpOffset
     hrp.AssemblyLinearVelocity = Vector3.zero
@@ -180,25 +227,32 @@ local function isHalfCoordinate(num)
     return math.abs((num * 2) - math.round(num * 2)) < 1e-4
 end
 
+-- Проверка позиции: X и Z с окончанием на .5 и не рядом с 60000
+local function isValidPos(p)
+    if not p then return false end
+    if isIgnored60000(p) then return false end
+    return isHalfCoordinate(p.X) and isHalfCoordinate(p.Z)
+end
+
 -- Возвращает валидную позицию объекта, где X и Z оканчиваются на .5 (Y не проверяется)
 local function getValidNailPosition(obj)
     if obj:IsA("BasePart") then
         local p = obj.Position
-        if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+        if isValidPos(p) then
             return p
         end
         return nil
     elseif obj:IsA("Model") then
         if obj.PrimaryPart then
             local p = obj.PrimaryPart.Position
-            if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+            if isValidPos(p) then
                 return p
             end
         end
         for _, desc in ipairs(obj:GetDescendants()) do
             if desc:IsA("BasePart") then
                 local p = desc.Position
-                if isHalfCoordinate(p.X) and isHalfCoordinate(p.Z) then
+                if isValidPos(p) then
                     return p
                 end
             end
@@ -222,7 +276,7 @@ local function getNailsInL0()
     return nails
 end
 
--- Ищем ближайший валидный объект (с .5 по X и Z) в L1 или L2 для прогрузки чанка/LOD
+-- Ищем ближайший валидный объект (с .5 по X и Z, не 60000) в L1 или L2 для прогрузки чанка/LOD
 local function teleportToLODObject()
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -251,8 +305,7 @@ local function teleportToLODObject()
     end
 
     if bestPos then
-        teleportToPos(bestPos)
-        return true
+        return teleportToPos(bestPos)
     end
     return false
 end
@@ -291,16 +344,17 @@ local function startAutoFarmLoop()
 
                     if nail and nail.Parent then
                         local pos = getValidNailPosition(nail)
-                        if pos then
-                            teleportToPos(pos)
-                            RunService.Heartbeat:Wait()
+                        if pos and not isIgnored60000(pos) then
+                            if teleportToPos(pos) then
+                                RunService.Heartbeat:Wait()
 
-                            if nail and nail.Parent and isAutoFarm then
-                                hitCounter += 1
-                                hitRemote:FireServer(pos.X, pos.Z, hitCounter)
+                                if nail and nail.Parent and isAutoFarm then
+                                    hitCounter += 1
+                                    hitRemote:FireServer(pos.X, pos.Z, hitCounter)
+                                end
+
+                                task.wait(farmDelay)
                             end
-
-                            task.wait(farmDelay)
                         end
                     end
                 end
@@ -453,6 +507,7 @@ end)
 
 closeBtn.MouseButton1Click:Connect(function()
     isAutoFarm = false
+    isAutoUpgrade = false
     if isFlying then toggleFly(false) end
     screenGui:Destroy()
 end)
@@ -772,6 +827,20 @@ createToggle(farmPage, "Auto Farm Nails", false, function(state)
     isAutoFarm = state
     if isAutoFarm then
         startAutoFarmLoop()
+    end
+end)
+
+createToggle(farmPage, "Auto Upgrade", false, function(state)
+    isAutoUpgrade = state
+    if isAutoUpgrade then
+        startAutoUpgradeLoop()
+    end
+end)
+
+createInput(farmPage, "Upgrade Interval (e.g. 3)", "3", function(text)
+    local num = tonumber(text)
+    if num and num >= 0.2 then
+        upgradeInterval = num
     end
 end)
 
