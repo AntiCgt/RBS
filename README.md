@@ -20,3 +20,7 @@ obby but you get tinier every stage
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/obygtes.lua"))()
 ```
+BODYWORN
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/bodyworn.lua"))()
+```
