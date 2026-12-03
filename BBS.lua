@@ -153,7 +153,7 @@ end)
 -- 3. ПЕРЕХВАТ КНОПКИ HUD->RightTitles->Fly->Button
 -- ==========================================
 local flyButton = mainUI:WaitForChild("HUD")
-	:WaitForChild("RightTitles")
+	:WaitForChild("RightTiles")
 	:WaitForChild("Fly")
 	:WaitForChild("Button")
 
