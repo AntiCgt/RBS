@@ -33,6 +33,7 @@ local flyConnection = nil
 local isAutoFarm = false
 local hitCounter = 0 -- Счетчик ударов (третий аргумент в Hit)
 local farmDelay = 0.05 -- Задержка между отправкой пакетов (сек)
+local tpOffset = Vector3.new(0, 3.5, 0) -- Смещение игрока относительно гвоздя при телепортации
 local desiredSpeed = 16
 local desiredJump = 50
 
@@ -105,6 +106,18 @@ end)
 -- ==========================================================
 -- FUNCTIONS: AUTO FARM & AUTO SELL
 -- ==========================================================
+local function teleportToPos(pos)
+    local char = LP.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or not pos then return false end
+
+    local targetPos = pos + tpOffset
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    hrp.CFrame = CFrame.lookAt(targetPos, Vector3.new(pos.X, targetPos.Y, pos.Z))
+    return true
+end
+
 local function getPackStatus()
     local pg = LP:FindFirstChild("PlayerGui")
     local hud = pg and pg:FindFirstChild("MN_HUD")
@@ -167,7 +180,7 @@ local function isHalfCoordinate(num)
     return math.abs((num * 2) - math.round(num * 2)) < 1e-4
 end
 
--- Общая позиция объекта (используется для сортировки и телепорта к L1/L2)
+-- Общая позиция объекта (используется для телепорта к L1/L2)
 local function getObjectPosition(obj)
     if obj:IsA("BasePart") then
         return obj.Position
@@ -292,8 +305,15 @@ local function startAutoFarmLoop()
                     if nail and nail.Parent then
                         local pos = getValidNailPosition(nail)
                         if pos then
-                            hitCounter += 1
-                            hitRemote:FireServer(pos.X, pos.Z, hitCounter)
+                            -- Телепортируемся к гвоздю перед отправкой пакета, чтобы пройти серверную проверку дистанции
+                            teleportToPos(pos)
+                            RunService.Heartbeat:Wait()
+
+                            if nail and nail.Parent and isAutoFarm then
+                                hitCounter += 1
+                                hitRemote:FireServer(pos.X, pos.Z, hitCounter)
+                            end
+
                             task.wait(farmDelay)
                         end
                     end
@@ -489,7 +509,7 @@ do
         end
     end)
     UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
             local delta = input.Position - dragStart
             main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
         end
