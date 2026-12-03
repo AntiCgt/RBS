@@ -11,3 +11,7 @@ Throw An Egg Into Space
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/TAEIS.lua"))()
 ```
+Block Building Sandbox
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/BBS.lua"))()
+```
