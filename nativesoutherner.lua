@@ -145,11 +145,30 @@ local function findPadMain()
 end
 
 local function getSlotText(slotObj)
-	if slotObj:IsA("TextButton") or slotObj:IsA("TextLabel") then
-		return slotObj.Text
+	-- Сначала ContentText (кастомный UI)
+	local ok, contentText = pcall(function() return slotObj.ContentText end)
+	if ok and type(contentText) == "string" and contentText ~= "" then
+		return contentText
 	end
-	local lbl = slotObj:FindFirstChildWhichIsA("TextLabel", true) or slotObj:FindFirstChildWhichIsA("TextButton", true)
-	return lbl and lbl.Text or nil
+
+	if slotObj:IsA("TextButton") or slotObj:IsA("TextLabel") then
+		if slotObj.Text and slotObj.Text ~= "" then
+			return slotObj.Text
+		end
+	end
+
+	-- Ищем в потомках
+	for _, desc in ipairs(slotObj:GetDescendants()) do
+		local ok2, ct = pcall(function() return desc.ContentText end)
+		if ok2 and type(ct) == "string" and ct ~= "" then
+			return ct
+		end
+		if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and desc.Text and desc.Text ~= "" then
+			return desc.Text
+		end
+	end
+
+	return nil
 end
 
 local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
