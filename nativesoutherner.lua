@@ -384,6 +384,119 @@ local function holdOnBite()
 	end
 end
 
+-- ==========================================================
+-- MINI-GAME (CentreBar / Track / Fish + Streak1)
+-- ==========================================================
+local function findCentreBar()
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	if playerGui then
+		local nsUi = playerGui:FindFirstChild("NS_UI")
+		if nsUi then
+			local bar = nsUi:FindFirstChild("CentreBar")
+			if bar then return bar end
+		end
+	end
+	local nsCore = CoreGui:FindFirstChild("NS_UI")
+	if nsCore then
+		return nsCore:FindFirstChild("CentreBar")
+	end
+	return nil
+end
+
+local function getTrackChildren()
+	local bar = findCentreBar()
+	if not bar then return nil, nil, nil, nil end
+	local track = bar:FindFirstChild("Track")
+	if not track then return bar, nil, nil, nil end
+	return bar, track, track:FindFirstChild("Fish"), track:FindFirstChild("Streak1")
+end
+
+local function absCenterX(obj)
+	return obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
+end
+
+-- Короткий tap: mouse down → wait(duration) → mouse up
+local function tapAt(x, y, duration)
+	if not VirtualInputManager or x <= 0 or y <= 0 then return false end
+	pcall(function()
+		VirtualInputManager:SendMouseMoveEvent(x, y, game)
+		task.wait(0.01)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+		task.wait(duration)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+	end)
+	return true
+end
+
+-- Основной цикл: держим Streak1 на Fish, пока CentreBar существует.
+-- Возвращает true, если CentreBar реально появлялся (мини-игра была).
+local function playMiniGame()
+	-- Ждём появления CentreBar (до 4 сек)
+	local deadline = os.clock() + 4
+	while isAutoFishing and os.clock() < deadline do
+		if findCentreBar() then break end
+		task.wait(0.05)
+	end
+
+	if not isAutoFishing then return false end
+	if not findCentreBar() then
+		warn("[AutoFish] CentreBar did not appear.")
+		return false
+	end
+
+	print("[AutoFish] Mini-game started. Tracking Fish with Streak1...")
+
+	-- Точка клика — центр трека
+	local function clickPoint()
+		local _, track = getTrackChildren()
+		if not track then
+			local cam = workspace.CurrentCamera
+			local vp = cam.ViewportSize
+			return vp.X * 0.5, vp.Y * 0.5
+		end
+		local p = track.AbsolutePosition
+		local s = track.AbsoluteSize
+		return p.X + s.X * 0.5, p.Y + s.Y * 0.5
+	end
+
+	-- Пока CentreBar жив — пульсируем
+	while isAutoFishing do
+		local bar, track, fish, streak = getTrackChildren()
+		if not bar or not bar.Visible or not bar.Parent or not track or not fish or not streak then
+			break
+		end
+
+		local fx = absCenterX(fish)
+		local sx = absCenterX(streak)
+		local diff = fx - sx          -- >0 → Fish правее Streak (нужно двинуть Streak вправо = зажать)
+		local trackW = track.AbsoluteSize.X
+		local deadZone = math.max(2, trackW * 0.02)
+
+		local cx, cy = clickPoint()
+
+		if math.abs(diff) <= deadZone then
+			-- в мёртвой зоне — ничего не держим, ждём
+			releaseHeldMouse()
+			task.wait(0.02)
+		elseif diff > 0 then
+			-- нужно вправо: зажимаем. Длительность пропорциональна расстоянию
+			local hold = math.clamp(math.abs(diff) / math.max(trackW, 1) * 0.18, 0.015, 0.12)
+			tapAt(cx, cy, hold)
+		else
+			-- нужно влево: Streak идёт влево сам при отпускании — просто отпускаем
+			releaseHeldMouse()
+			task.wait(0.03)
+		end
+	end
+
+	releaseHeldMouse()
+	print("[AutoFish] Mini-game ended (CentreBar gone).")
+	return true
+end
+
+-- ==========================================================
+-- AUTO FISH
+-- ==========================================================
 local function setAutoFish(enabled)
 	if enabled and autoFishThread then
 		return
@@ -406,13 +519,10 @@ local function setAutoFish(enabled)
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
 
-	autoFishThread = task.spawn(function()
-		ensureBottleRodEquipped()
-		if not isAutoFishing then
-			autoFishThread = nil
-			setAutoFishButtonText(false)
-			return
-		end
+	-- Один полный цикл: каст → ожидание Bite → hold → мини-игра.
+	-- Возвращает true, если мини-игра была сыграна, false если прервали.
+	local function runOneCycle()
+		if not isAutoFishing then return false end
 
 		local biteReceived = false
 		local conn
@@ -431,9 +541,7 @@ local function setAutoFish(enabled)
 		if not isAutoFishing then
 			if conn then conn:Disconnect() end
 			releaseHeldMouse()
-			autoFishThread = nil
-			setAutoFishButtonText(false)
-			return
+			return false
 		end
 
 		print("[AutoFish] Waiting for Bite...")
@@ -448,12 +556,33 @@ local function setAutoFish(enabled)
 
 		if not isAutoFishing then
 			releaseHeldMouse()
+			return false
+		end
+
+		holdOnBite()
+
+		-- После отпускания Pad_main запускается мини-игра
+		local played = playMiniGame()
+		return played
+	end
+
+	autoFishThread = task.spawn(function()
+		ensureBottleRodEquipped()
+		if not isAutoFishing then
 			autoFishThread = nil
 			setAutoFishButtonText(false)
 			return
 		end
 
-		holdOnBite()
+		-- 1-й цикл
+		local played1 = runOneCycle()
+
+		-- 2-й цикл (только если мини-игра реально была и автофишинг всё ещё включён)
+		if played1 and isAutoFishing then
+			print("[AutoFish] Starting second cycle...")
+			task.wait(0.4)
+			runOneCycle()
+		end
 
 		isAutoFishing = false
 		autoFishThread = nil
