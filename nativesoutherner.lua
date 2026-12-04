@@ -145,7 +145,6 @@ local function findPadMain()
 end
 
 local function getSlotText(slotObj)
-	-- Сначала ContentText (кастомный UI)
 	local ok, contentText = pcall(function() return slotObj.ContentText end)
 	if ok and type(contentText) == "string" and contentText ~= "" then
 		return contentText
@@ -157,7 +156,6 @@ local function getSlotText(slotObj)
 		end
 	end
 
-	-- Ищем в потомках
 	for _, desc in ipairs(slotObj:GetDescendants()) do
 		local ok2, ct = pcall(function() return desc.ContentText end)
 		if ok2 and type(ct) == "string" and ct ~= "" then
@@ -321,12 +319,10 @@ end
 -- ==========================================================
 local function getAnyText(obj)
 	if not obj then return nil end
-	-- ContentText (кастомный UI)
 	local ok, ct = pcall(function() return obj.ContentText end)
 	if ok and type(ct) == "string" and ct ~= "" then
 		return ct
 	end
-	-- обычный Text
 	local ok2, t = pcall(function() return obj.Text end)
 	if ok2 and type(t) == "string" and t ~= "" then
 		return t
@@ -342,7 +338,6 @@ local function scanForBucketOnce()
 		return nil, "no_hotbar"
 	end
 
-	-- 1) Прямые дети
 	for _, child in ipairs(hotbar:GetChildren()) do
 		local txt = getSlotText(child) or getAnyText(child)
 		if txt and string.lower(txt) == "bucket" then
@@ -350,7 +345,6 @@ local function scanForBucketOnce()
 		end
 	end
 
-	-- 2) Глубокий поиск по потомкам Hotbar
 	for _, desc in ipairs(hotbar:GetDescendants()) do
 		local txt = getAnyText(desc)
 		if txt and string.lower(txt) == "bucket" then
@@ -365,7 +359,6 @@ local function scanForBucketOnce()
 		end
 	end
 
-	-- 3) Поиск по всему NS_UI (Hotbar иногда перестраивается)
 	local function searchIn(root)
 		if not root then return nil end
 		for _, desc in ipairs(root:GetDescendants()) do
@@ -398,7 +391,6 @@ local function scanForBucketOnce()
 end
 
 local function findBucketSlot()
-	-- Кэш, если ещё жив
 	if cachedBucketSlot and cachedBucketSlot.Parent then
 		local txt = getSlotText(cachedBucketSlot) or getAnyText(cachedBucketSlot)
 		if txt and string.lower(txt) == "bucket" then
@@ -407,7 +399,6 @@ local function findBucketSlot()
 		cachedBucketSlot = nil
 	end
 
-	-- UI слотов иногда появляется с задержкой после мини-игры — ретраи
 	for attempt = 1, 8 do
 		local slot, how = scanForBucketOnce()
 		if slot then
@@ -431,7 +422,6 @@ local function getBucketCount()
 		return nil, nil
 	end
 
-	-- Ищем Count внутри слота
 	local countLabel = slot:FindFirstChild("Count", true)
 	if not countLabel then
 		for _, desc in ipairs(slot:GetDescendants()) do
@@ -443,14 +433,12 @@ local function getBucketCount()
 		end
 	end
 
-	-- Если Count не внутри слота — ищем рядом / в hotbar
 	if not countLabel then
 		local hotbar = findHotbar()
 		if hotbar then
 			for _, desc in ipairs(hotbar:GetDescendants()) do
 				local txt = getAnyText(desc)
 				if txt and string.match(txt, "^%d+%s*/%s*%d+$") then
-					-- проверяем, что это рядом с Bucket
 					countLabel = desc
 					break
 				end
@@ -495,24 +483,19 @@ local function equipBucket()
 	return true
 end
 
-local function getCagePrompt()
+local function getCageTarget()
 	local myCage = workspace:FindFirstChild("MyCagePrompts")
-	if not myCage then return nil, nil end
-	local cage = myCage:FindFirstChild("CagePrompt_1")
-	if not cage then return nil, nil end
-	local prompt = cage:FindFirstChildWhichIsA("ProximityPrompt", true)
-	return cage, prompt
+	if not myCage then return nil end
+	return myCage:FindFirstChild("CagePrompt_1")
 end
 
 local function raycastGround(origin)
-	-- Стреляем вниз, ищем твёрдую поверхность
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local char = LP.Character
 	params.FilterDescendantsInstances = { char }
 	params.IgnoreWater = true
 
-	-- Сначала сверху вниз
 	local result = workspace:Raycast(origin + Vector3.new(0, 8, 0), Vector3.new(0, -40, 0), params)
 	if result then
 		return result.Position, result.Normal
@@ -520,25 +503,17 @@ local function raycastGround(origin)
 	return nil, nil
 end
 
-local function getStandPositionNearCage(cage, prompt)
+local function getStandPositionNearCage(cage)
 	local pivot = cage:GetPivot()
 	local cagePos = pivot.Position
-
-	-- Радиус активации промпта
 	local maxDist = 8
-	if prompt then
-		pcall(function()
-			maxDist = math.max(4, (prompt.MaxActivationDistance or 8) * 0.7)
-		end)
-	end
 
 	local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 	local playerPos = hrp and hrp.Position or cagePos
 
-	-- Много точек по кругу на разных радиусах
 	local candidates = {}
 	local radii = { 3, 4, 5, 6, 2.5, 7 }
-	local angles = 12 -- шагов по кругу
+	local angles = 12
 
 	for _, radius in ipairs(radii) do
 		for i = 0, angles - 1 do
@@ -547,12 +522,10 @@ local function getStandPositionNearCage(cage, prompt)
 			local probe = Vector3.new(cagePos.X + offset.X, cagePos.Y + 5, cagePos.Z + offset.Z)
 			local groundPos = raycastGround(probe)
 			if groundPos then
-				-- точка стояния: чуть над землёй (высота HumanoidRootPart ~3)
 				local standPos = groundPos + Vector3.new(0, 3, 0)
 				local distToCage = (Vector3.new(standPos.X, cagePos.Y, standPos.Z) - cagePos).Magnitude
 				local distToPlayer = (standPos - playerPos).Magnitude
 
-				-- только если в радиусе промпта
 				if distToCage <= maxDist + 1.5 then
 					table.insert(candidates, {
 						pos = standPos,
@@ -565,7 +538,6 @@ local function getStandPositionNearCage(cage, prompt)
 	end
 
 	if #candidates == 0 then
-		-- fallback: raycast прямо у клетки
 		print("[Bucket] No good ground found, using fallback near cage.")
 		local fallbackGround = raycastGround(cagePos + Vector3.new(0, 10, 0))
 		if fallbackGround then
@@ -574,9 +546,7 @@ local function getStandPositionNearCage(cage, prompt)
 		return cagePos + Vector3.new(0, 5, 0)
 	end
 
-	-- Сортируем: ближайшие к игроку, но не дальше maxDist от клетки
 	table.sort(candidates, function(a, b)
-		-- приоритет: в радиусе промпта + ближе к игроку
 		local scoreA = a.distToPlayer + a.distToCage * 0.3
 		local scoreB = b.distToPlayer + b.distToCage * 0.3
 		return scoreA < scoreB
@@ -594,31 +564,27 @@ local function teleportTo(position)
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hrp then return false end
 
-	-- Сохраняем ориентацию
 	local look = hrp.CFrame.LookVector
 	hrp.CFrame = CFrame.new(position, position + look)
 	return true
 end
 
-local function triggerProximityPrompt(prompt)
-	if not prompt then return false end
-
-	-- Предпочитаем fireproximityprompt (есть почти во всех эксплойтах)
-	if fireproximityprompt then
-		print("[Bucket] Using fireproximityprompt")
-		pcall(function()
-			fireproximityprompt(prompt)
-		end)
-		return true
+local function invokePourBucket()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local fishBucket = remotes and remotes:FindFirstChild("FishBucket")
+	if not fishBucket then
+		warn("[Bucket] ReplicatedStorage.Remotes.FishBucket not found.")
+		return false
 	end
 
-	-- Fallback: симулируем нажатие E
-	print("[Bucket] fireproximityprompt not found, simulating E key")
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-		task.wait(0.15)
-		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+	print("[Bucket] Invoking FishBucket('Pour')...")
+	local ok, result = pcall(function()
+		return fishBucket:InvokeServer("Pour")
 	end)
+	if not ok then
+		warn("[Bucket] FishBucket('Pour') error:", tostring(result))
+		return false
+	end
 	return true
 end
 
@@ -628,56 +594,48 @@ local function emptyBucketAtCage()
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hrp then return false end
 
-	-- Запоминаем позицию рыбалки
 	local originalCFrame = hrp.CFrame
 	print("[Bucket] Saved fishing position.")
 
-	-- Экипируем ведро
 	if not equipBucket() then
 		return false
 	end
 
-	local cage, prompt = getCagePrompt()
-	if not cage or not prompt then
-		warn("[Bucket] CagePrompt_1 or ProximityPrompt not found in Workspace.MyCagePrompts")
-		-- Возвращаемся обратно даже при ошибке
+	local cage = getCageTarget()
+	if not cage then
+		warn("[Bucket] CagePrompt_1 not found in Workspace.MyCagePrompts")
 		teleportTo(originalCFrame.Position)
 		return false
 	end
 
-	-- Телепортируемся на твёрдую землю рядом с клеткой (raycast)
-	local standPos = getStandPositionNearCage(cage, prompt)
+	local standPos = getStandPositionNearCage(cage)
 	print("[Bucket] Teleporting to cage area:", standPos)
 	teleportTo(standPos)
-	task.wait(0.5)
+	task.wait(0.4)
 
-	-- Взаимодействуем с промптом
-	print("[Bucket] Triggering ProximityPrompt...")
-	triggerProximityPrompt(prompt)
+	invokePourBucket()
 
-	-- Ждём, пока ведро опустеет (или таймаут)
 	local emptyDeadline = os.clock() + 4
+	local lastPour = os.clock()
 	while isAutoFishing and os.clock() < emptyDeadline do
 		local cur, max = getBucketCount()
 		if cur and cur == 0 then
 			print("[Bucket] Bucket emptied successfully.")
 			break
 		end
-		-- Иногда нужно ещё раз нажать
-		if os.clock() - (emptyDeadline - 4) > 1.2 then
-			triggerProximityPrompt(prompt)
+		if os.clock() - lastPour >= 1.2 then
+			lastPour = os.clock()
+			invokePourBucket()
 		end
 		task.wait(0.25)
 	end
 
 	task.wait(0.3)
 
-	-- Возвращаемся на место рыбалки
 	print("[Bucket] Teleporting back to fishing spot.")
 	teleportTo(originalCFrame.Position)
 	task.wait(0.25)
 
-	-- Снова берём удочку
 	ensureBottleRodEquipped()
 	task.wait(0.3)
 
@@ -699,7 +657,6 @@ end
 -- CAST / BITE
 -- ==========================================================
 local function holdCastButton(duration)
-	-- Пробуем найти Pad_main несколько раз (UI может подгружаться с задержкой)
 	local padMain = nil
 	for i = 1, 10 do
 		padMain = findPadMain()
@@ -767,20 +724,7 @@ local function absCenterX(obj)
 	return obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
 end
 
-local function tapAt(x, y, duration)
-	if not VirtualInputManager or x <= 0 or y <= 0 then return false end
-	pcall(function()
-		VirtualInputManager:SendMouseMoveEvent(x, y, game)
-		task.wait(0.01)
-		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-		task.wait(duration)
-		VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
-	end)
-	return true
-end
-
 local function playMiniGame()
-	-- Ждём появления CentreBar (до 4 сек)
 	local deadline = os.clock() + 4
 	while isAutoFishing and os.clock() < deadline do
 		if findCentreBar() then break end
@@ -832,16 +776,16 @@ local function playMiniGame()
 
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
-		
+
 		if not bar or not bar.Parent or not bar.Visible or not track or not fish or not streak then
 			missCount = missCount + 1
-			if missCount > 5 then 
-				break 
+			if missCount > 5 then
+				break
 			end
 			task.wait(0.02)
 			continue
 		end
-		
+
 		missCount = 0
 
 		local fx = absCenterX(fish)
@@ -924,7 +868,6 @@ local function setAutoFish(enabled)
 			end
 		end)
 
-		-- Каст: если Pad_main не найден — сразу выходим, не ждём Bite
 		local castOk = holdCastButton(2)
 		if not castOk then
 			if conn then conn:Disconnect() end
@@ -953,9 +896,8 @@ local function setAutoFish(enabled)
 
 		local played = playMiniGame()
 
-		-- После успешной ловли проверяем ведро
 		if played and isAutoFishing then
-			task.wait(1.2) -- пауза: UI слотов + Count успевают обновиться
+			task.wait(1.2)
 			checkAndEmptyBucketIfNeeded()
 		end
 
@@ -970,13 +912,11 @@ local function setAutoFish(enabled)
 			return
 		end
 
-		-- Цикл пока включён Auto Fish (можно остановить кнопкой)
 		while isAutoFishing do
 			local played = runOneCycle()
 			if not isAutoFishing then break end
 
 			if played then
-				-- После поимки рыбы есть анимация ~5 секунд — ждём её
 				print("[AutoFish] Fish caught. Waiting 5s for catch animation...")
 				local animWait = 5
 				local t0 = os.clock()
@@ -1015,7 +955,6 @@ local TABS = {
 				Callback = function()
 					task.spawn(function()
 						print("[Bucket] Manual empty requested.")
-						-- временно разрешаем логику, даже если авторыбалка выключена
 						local wasAuto = isAutoFishing
 						isAutoFishing = true
 						emptyBucketAtCage()
@@ -1201,7 +1140,7 @@ do
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			floatBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
