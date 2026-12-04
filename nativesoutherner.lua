@@ -281,6 +281,34 @@ local function isBottleRodInBackpack()
 	return findBottleRodIn(LP:FindFirstChild("Backpack")) ~= nil
 end
 
+local function findBottleSlot()
+	local hotbar = findHotbar()
+	if not hotbar then return nil end
+
+	for _, child in ipairs(hotbar:GetChildren()) do
+		local txt = getSlotText(child)
+		if txt and string.find(string.lower(txt), "bottle", 1, true) then
+			return child
+		end
+	end
+
+	for _, desc in ipairs(hotbar:GetDescendants()) do
+		local txt = getSlotText(desc)
+		if txt and string.find(string.lower(txt), "bottle", 1, true) then
+			local slot = desc
+			while slot and slot ~= hotbar do
+				if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
+					return slot
+				end
+				slot = slot.Parent
+			end
+			return desc
+		end
+	end
+
+	return nil
+end
+
 local function ensureBottleRodEquipped()
 	local equipped = isBottleRodEquipped()
 	local inBackpack = isBottleRodInBackpack()
@@ -288,20 +316,7 @@ local function ensureBottleRodEquipped()
 
 	if equipped or not inBackpack then return end
 
-	local hotbar = findHotbar()
-	if not hotbar then
-		warn("[AutoFish] Hotbar not found.")
-		return
-	end
-
-	local bottleSlot = nil
-	for _, child in ipairs(hotbar:GetChildren()) do
-		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bottle" then
-			bottleSlot = child
-			break
-		end
-	end
-
+	local bottleSlot = findBottleSlot()
 	if not bottleSlot then
 		warn("[AutoFish] Slot with text 'Bottle' not found.")
 		return
@@ -310,7 +325,7 @@ local function ensureBottleRodEquipped()
 	clickGuiObjectOnce(bottleSlot, 1.15, 18, false)
 
 	local deadline = os.clock() + 1.5
-	while isAutoFishing and os.clock() < deadline do
+	while os.clock() < deadline do
 		if isBottleRodEquipped() or not isBottleRodInBackpack() then break end
 		task.wait(0.05)
 	end
@@ -319,14 +334,10 @@ end
 
 local function unequipRodIfEquipped()
 	if not isBottleRodEquipped() then return end
-	local hotbar = findHotbar()
-	if not hotbar then return end
-	for _, child in ipairs(hotbar:GetChildren()) do
-		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bottle" then
-			clickGuiObjectOnce(child, 1.15, 18, false)
-			task.wait(0.25)
-			break
-		end
+	local bottleSlot = findBottleSlot()
+	if bottleSlot then
+		clickGuiObjectOnce(bottleSlot, 1.15, 18, false)
+		task.wait(0.25)
 	end
 end
 
@@ -439,9 +450,6 @@ local function findBucketSlot(timeoutSec)
 	local logged = false
 
 	while os.clock() - startClock < waitLimit do
-		if isAutoFishing == false and timeoutSec ~= 5 then
-			-- допускаем ручной вызов Sell Cage / Empty Bucket
-		end
 		local slot, how = scanForBucketOnce()
 		if slot then
 			cachedBucketSlot = slot
@@ -664,6 +672,26 @@ local function findFishMarketCounter()
 	return nil
 end
 
+local function isTooFastError(res)
+	if type(res) ~= "table" then return false end
+	if res.ok == false and res.key == "TOO_FAST" then
+		return true
+	end
+	if type(res[1]) == "table" and res[1].ok == false and res[1].key == "TOO_FAST" then
+		return true
+	end
+	return false
+end
+
+local function describeTableKeys(tbl)
+	if type(tbl) ~= "table" then return tostring(tbl) end
+	local keys = {}
+	for k, v in pairs(tbl) do
+		table.insert(keys, string.format("%s=%s", tostring(k), type(v)))
+	end
+	return "{" .. table.concat(keys, ", ") .. "}"
+end
+
 local function collectFishIdsFromQuote(quoteResult)
 	local ids = {}
 	local seen = {}
@@ -722,6 +750,31 @@ local function collectFishIdsFromQuote(quoteResult)
 	return ids
 end
 
+local function invokeSellQuoteWithRetry(fishFlow, maxAttempts)
+	maxAttempts = maxAttempts or 6
+	for attempt = 1, maxAttempts do
+		print(string.format("[SellCage] Invoking FishFlow('SellQuote') (attempt %d/%d)...", attempt, maxAttempts))
+		local okQuote, quoteRes = pcall(function()
+			return fishFlow:InvokeServer("SellQuote")
+		end)
+
+		if not okQuote then
+			warn("[SellCage] SellQuote pcall error:", tostring(quoteRes))
+			task.wait(1.5)
+		elseif isTooFastError(quoteRes) then
+			local waitSec = 1.5 + (attempt - 1) * 0.4
+			warn(string.format("[SellCage] SellQuote returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
+			task.wait(waitSec)
+		else
+			print("[SellCage] SellQuote received -> type:", type(quoteRes), "keys:", describeTableKeys(quoteRes))
+			return true, quoteRes
+		end
+	end
+
+	warn("[SellCage] SellQuote failed after retries (possibly still TOO_FAST).")
+	return false, nil
+end
+
 local function runSellCageFlow(returnCFrame)
 	print("[SellCage] === Starting Sell Cage flow ===")
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
@@ -741,7 +794,7 @@ local function runSellCageFlow(returnCFrame)
 			return loadBike:InvokeServer(nil)
 		end)
 		print("[SellCage] LoadBike result -> ok:", okBike, "res:", tostring(resBike))
-		task.wait(0.35)
+		task.wait(0.6)
 	else
 		warn("[SellCage] Remotes.LoadBike not found.")
 	end
@@ -755,7 +808,7 @@ local function runSellCageFlow(returnCFrame)
 		print(string.format("[SellCage] Teleporting near Col_Counter -> (%.2f, %.2f, %.2f)",
 			standPos.X, standPos.Y, standPos.Z))
 		teleportTo(standPos)
-		task.wait(0.45)
+		task.wait(0.8)
 	else
 		warn("[SellCage] Workspace.Map.Village.FishMarket.Collision.Col_Counter not found.")
 	end
@@ -765,36 +818,37 @@ local function runSellCageFlow(returnCFrame)
 		return false
 	end
 
-	print("[SellCage] Invoking Remotes.FishFlow('SellQuote')...")
-	local okQuote, quoteRes = pcall(function()
-		return fishFlow:InvokeServer("SellQuote")
-	end)
-	print("[SellCage] SellQuote result -> ok:", okQuote, "type:", type(quoteRes))
-
+	local okQuote, quoteRes = invokeSellQuoteWithRetry(fishFlow, 6)
 	if not okQuote or type(quoteRes) ~= "table" then
-		warn("[SellCage] SellQuote failed or returned invalid data:", tostring(quoteRes))
+		warn("[SellCage] Could not get valid SellQuote response.")
 		return false
 	end
 
 	local ids = collectFishIdsFromQuote(quoteRes)
 	print(string.format("[SellCage] Collected %d IDs: %s", #ids, #ids > 0 and table.concat(ids, ", ") or "<none>"))
+	if #ids == 0 and type(quoteRes.data) == "table" then
+		print("[SellCage] Debug quoteRes.data keys:", describeTableKeys(quoteRes.data))
+		if type(quoteRes.data.sources) == "table" then
+			print("[SellCage] Debug quoteRes.data.sources keys:", describeTableKeys(quoteRes.data.sources))
+		end
+	end
 
 	if #ids > 0 then
 		print("[SellCage] Invoking Remotes.FishFlow('SellALL', ids, {})...")
 		local okSell, sellRes = pcall(function()
 			return fishFlow:InvokeServer("SellALL", ids, {})
 		end)
-		print("[SellCage] SellALL result -> ok:", okSell, "res:", tostring(sellRes))
+		print("[SellCage] SellALL result -> ok:", okSell, "res:", describeTableKeys(sellRes))
 	else
 		warn("[SellCage] No IDs to sell from SellQuote.")
 	end
 
-	task.wait(0.35)
+	task.wait(0.4)
 
 	if returnCFrame then
 		print("[SellCage] Teleporting back to saved position...")
 		teleportTo(returnCFrame.Position)
-		task.wait(0.3)
+		task.wait(0.35)
 	end
 
 	unequipRodIfEquipped()
@@ -865,7 +919,7 @@ local function emptyBucketAtCage()
 	local standPos = getStandPositionNearTarget(cage, { 3, 4, 5, 6, 2.5, 7 })
 	print("[Bucket] Teleporting to cage area:", standPos)
 	teleportTo(standPos)
-	task.wait(0.4)
+	task.wait(0.5)
 
 	local okPour, pourResult = invokePourBucket()
 	if okPour and isCageFullResponse(pourResult) then
@@ -876,7 +930,7 @@ local function emptyBucketAtCage()
 
 	local emptyDeadline = os.clock() + 4
 	local lastPour = os.clock()
-	while (isAutoFishing or true) and os.clock() < emptyDeadline do
+	while os.clock() < emptyDeadline do
 		local cur, max = getBucketCount()
 		if cur and cur == 0 then
 			print("[Bucket] Bucket emptied successfully.")
