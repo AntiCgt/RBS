@@ -55,52 +55,6 @@ local function setAutoFishButtonText(enabled)
 end
 
 -- ==========================================================
--- BUTTON CLICK LOGGER
--- ==========================================================
-local function isObjectVisibleOnScreen(guiObj)
-	local current = guiObj
-	while current do
-		if current:IsA("GuiObject") and not current.Visible then
-			return false
-		end
-		if current:IsA("LayerCollector") and not current.Enabled then
-			return false
-		end
-		current = current.Parent
-	end
-	return true
-end
-
-local function logButtonClicksAtPosition(pos)
-	local playerGui = LP:FindFirstChild("PlayerGui")
-	local containers = {}
-	if playerGui then table.insert(containers, playerGui) end
-	if CoreGui then table.insert(containers, CoreGui) end
-
-	for _, root in ipairs(containers) do
-		for _, desc in ipairs(root:GetDescendants()) do
-			if desc:IsA("GuiButton") and isObjectVisibleOnScreen(desc) then
-				if screenGui and desc:IsDescendantOf(screenGui) then
-					continue
-				end
-				local absPos = desc.AbsolutePosition
-				local absSize = desc.AbsoluteSize
-				if pos.X >= absPos.X and pos.X <= absPos.X + absSize.X
-					and pos.Y >= absPos.Y and pos.Y <= absPos.Y + absSize.Y then
-					print("[ButtonClick] FullName:", desc:GetFullName())
-				end
-			end
-		end
-	end
-end
-
-UserInputService.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		logButtonClicksAtPosition(input.Position)
-	end
-end)
-
--- ==========================================================
 -- FUNCTIONS
 -- ==========================================================
 local function toggleFly()
@@ -159,7 +113,6 @@ local function findHotbar()
 			end
 		end
 	end
-
 	local nsCore = CoreGui:FindFirstChild("NS_UI")
 	if nsCore then
 		local root = nsCore:FindFirstChild("Root")
@@ -167,7 +120,6 @@ local function findHotbar()
 			return root.Hotbar
 		end
 	end
-
 	return nil
 end
 
@@ -182,7 +134,6 @@ local function findPadMain()
 			end
 		end
 	end
-
 	local actionPadCore = CoreGui:FindFirstChild("NS_ActionPad")
 	if actionPadCore then
 		local root = actionPadCore:FindFirstChild("Root")
@@ -190,7 +141,6 @@ local function findPadMain()
 			return root.Pad_main
 		end
 	end
-
 	return nil
 end
 
@@ -206,10 +156,8 @@ local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
 	if not VirtualInputManager or x <= 0 or y <= 0 then
 		return false
 	end
-
 	holdMin = holdMin or 0.09
 	holdMax = holdMax or 0.17
-
 	local jitterX = x + math.random(-3, 3)
 	local jitterY = y + math.random(-3, 3)
 	local holdTime = holdMin + math.random() * (holdMax - holdMin)
@@ -230,7 +178,6 @@ local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset, duration)
 	if not obj or not obj:IsA("GuiObject") or not VirtualInputManager then
 		return false
 	end
-
 	releaseHeldMouse()
 
 	local pos = obj.AbsolutePosition
@@ -263,7 +210,6 @@ local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset, duration)
 		end
 		releaseHeldMouse()
 	end
-
 	return true
 end
 
@@ -277,8 +223,7 @@ local function clickGuiObjectOnce(obj, yOffsetRatio, extraYOffset, humanHold)
 		local size = obj.AbsoluteSize
 		local x = pos.X + size.X * 0.5
 		local y = pos.Y + size.Y * yOffsetRatio + extraYOffset
-		print(string.format("[AutoFish] Single VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
-
+		print(string.format("[AutoFish] Single VIM click on %s at (%.1f, %.1f)", obj.Name, x, y))
 		local minHold = humanHold and 0.13 or 0.07
 		local maxHold = humanHold and 0.23 or 0.12
 		if humanClickAtScreenCoords(x, y, minHold, maxHold) then
@@ -287,15 +232,11 @@ local function clickGuiObjectOnce(obj, yOffsetRatio, extraYOffset, humanHold)
 	end
 
 	if obj:IsA("GuiButton") then
-		pcall(function()
-			obj:Activate()
-		end)
+		pcall(function() obj:Activate() end)
 	elseif firesignal then
 		for _, sigName in ipairs({ "MouseButton1Click", "Activated" }) do
 			if obj[sigName] then
-				pcall(function()
-					firesignal(obj[sigName])
-				end)
+				pcall(function() firesignal(obj[sigName]) end)
 				break
 			end
 		end
@@ -325,13 +266,11 @@ local function ensureBottleRodEquipped()
 	local inBackpack = isBottleRodInBackpack()
 	print("[AutoFish] Start check -> equipped:", equipped, "inBackpack:", inBackpack)
 
-	if equipped or not inBackpack then
-		return
-	end
+	if equipped or not inBackpack then return end
 
 	local hotbar = findHotbar()
 	if not hotbar then
-		warn("[AutoFish] Hotbar (NS_UI -> Root -> Hotbar) not found.")
+		warn("[AutoFish] Hotbar not found.")
 		return
 	end
 
@@ -352,12 +291,9 @@ local function ensureBottleRodEquipped()
 
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
-		if isBottleRodEquipped() or not isBottleRodInBackpack() then
-			break
-		end
+		if isBottleRodEquipped() or not isBottleRodInBackpack() then break end
 		task.wait(0.05)
 	end
-
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
@@ -434,8 +370,6 @@ local function tapAt(x, y, duration)
 	return true
 end
 
--- Основной цикл: держим Streak1 на Fish, пока CentreBar существует.
--- Возвращает true, если CentreBar реально появлялся (мини-игра была).
 local function playMiniGame()
 	-- Ждём появления CentreBar (до 4 сек)
 	local deadline = os.clock() + 4
@@ -450,9 +384,29 @@ local function playMiniGame()
 		return false
 	end
 
+	-- КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: Ждём, пока внутри CentreBar прогрузятся Track, Fish и Streak1
+	print("[AutoFish] CentreBar found. Waiting for Track, Fish, Streak1...")
+	local elementsDeadline = os.clock() + 2
+	local ready = false
+	while isAutoFishing and os.clock() < elementsDeadline do
+		local _, track, fish, streak = getTrackChildren()
+		if track and fish and streak then
+			-- Ждем, пока у них появятся нормальные размеры (не 0)
+			if track.AbsoluteSize.X > 0 and fish.AbsoluteSize.X > 0 and streak.AbsoluteSize.X > 0 then
+				ready = true
+				break
+			end
+		end
+		task.wait(0.05)
+	end
+
+	if not ready then
+		warn("[AutoFish] Mini-game elements (Track/Fish/Streak) failed to load in time.")
+		return false
+	end
+
 	print("[AutoFish] Mini-game started. Tracking Fish with Streak1...")
 
-	-- Точка клика — центр трека
 	local function clickPoint()
 		local _, track = getTrackChildren()
 		if not track then
@@ -465,48 +419,79 @@ local function playMiniGame()
 		return p.X + s.X * 0.5, p.Y + s.Y * 0.5
 	end
 
+	local missCount = 0
+	local isHoldingRight = false
+	local holdX, holdY = 0, 0
+
 	-- Пока CentreBar жив — пульсируем
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
-		if not bar or not bar.Visible or not bar.Parent or not track or not fish or not streak then
-			break
+		
+		-- Надежная проверка на исчезновение
+		if not bar or not bar.Parent or not bar.Visible or not track or not fish or not streak then
+			missCount = missCount + 1
+			-- Если объекты пропали на несколько кадров подряд (например, 5 раз по 0.02 = 0.1 сек), значит игра точно закончилась
+			if missCount > 5 then 
+				break 
+			end
+			task.wait(0.02)
+			continue
 		end
+		
+		missCount = 0 -- сбрасываем, если объекты на месте
 
 		local fx = absCenterX(fish)
 		local sx = absCenterX(streak)
-		local diff = fx - sx          -- >0 → Fish правее Streak (нужно двинуть Streak вправо = зажать)
+		local diff = fx - sx
 		local trackW = track.AbsoluteSize.X
 		local deadZone = math.max(2, trackW * 0.02)
 
 		local cx, cy = clickPoint()
 
 		if math.abs(diff) <= deadZone then
-			-- в мёртвой зоне — ничего не держим, ждём
-			releaseHeldMouse()
-			task.wait(0.02)
+			if isHoldingRight then
+				releaseHeldMouse()
+				isHoldingRight = false
+			end
+			task.wait(0.01)
 		elseif diff > 0 then
-			-- нужно вправо: зажимаем. Длительность пропорциональна расстоянию
-			local hold = math.clamp(math.abs(diff) / math.max(trackW, 1) * 0.18, 0.015, 0.12)
-			tapAt(cx, cy, hold)
+			-- Нужно двигать вправо
+			if not isHoldingRight then
+				-- Начинаем удержание
+				isHoldingRight = true
+				holdX, holdY = cx, cy
+				pcall(function()
+					VirtualInputManager:SendMouseMoveEvent(holdX, holdY, game)
+					VirtualInputManager:SendMouseButtonEvent(holdX, holdY, 0, true, game, 1)
+				end)
+				isMouseHeld = true
+				heldMousePos = Vector2.new(holdX, holdY)
+			end
+			task.wait(0.01) -- Ждем смещения
 		else
-			-- нужно влево: Streak идёт влево сам при отпускании — просто отпускаем
-			releaseHeldMouse()
-			task.wait(0.03)
+			-- Нужно двигать влево (отпускаем)
+			if isHoldingRight then
+				releaseHeldMouse()
+				isHoldingRight = false
+			end
+			task.wait(0.01)
 		end
 	end
 
-	releaseHeldMouse()
+	-- Обязательно отпускаем мышь на выходе
+	if isHoldingRight then
+		releaseHeldMouse()
+	end
+
 	print("[AutoFish] Mini-game ended (CentreBar gone).")
 	return true
 end
+
 -- ==========================================================
 -- AUTO FISH
 -- ==========================================================
 local function setAutoFish(enabled)
-	if enabled and autoFishThread then
-		return
-	end
-
+	if enabled and autoFishThread then return end
 	isAutoFishing = enabled
 
 	if not isAutoFishing then
@@ -524,8 +509,6 @@ local function setAutoFish(enabled)
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
 
-	-- Один полный цикл: каст → ожидание Bite → hold → мини-игра.
-	-- Возвращает true, если мини-игра была сыграна, false если прервали.
 	local function runOneCycle()
 		if not isAutoFishing then return false end
 
@@ -554,11 +537,7 @@ local function setAutoFish(enabled)
 			task.wait(0.05)
 		end
 
-		if conn then
-			conn:Disconnect()
-			conn = nil
-		end
-
+		if conn then conn:Disconnect() conn = nil end
 		if not isAutoFishing then
 			releaseHeldMouse()
 			return false
@@ -582,7 +561,7 @@ local function setAutoFish(enabled)
 		-- 1-й цикл
 		local played1 = runOneCycle()
 
-		-- 2-й цикл (только если мини-игра реально была и автофишинг всё ещё включён)
+		-- 2-й цикл
 		if played1 and isAutoFishing then
 			print("[AutoFish] Starting second cycle...")
 			task.wait(0.4)
@@ -877,9 +856,7 @@ local function createButton(parent, info)
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.Parent = btn
 
-	if info.OnCreated then
-		info.OnCreated(lbl)
-	end
+	if info.OnCreated then info.OnCreated(lbl) end
 
 	btn.MouseEnter:Connect(function()
 		TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(32, 32, 32)}):Play()
@@ -926,7 +903,6 @@ local function createInput(parent, placeholder, defaultText, callback)
 	textBox.FocusLost:Connect(function()
 		callback(textBox.Text)
 	end)
-
 	return frame
 end
 
@@ -1010,11 +986,7 @@ for i, tabInfo in ipairs(TABS) do
 			local char = LP.Character
 			if char and char:FindFirstChild("Humanoid") then
 				local num = tonumber(text)
-				if num then
-					char.Humanoid.WalkSpeed = num
-				else
-					warn("[Menu] Please enter a number!")
-				end
+				if num then char.Humanoid.WalkSpeed = num else warn("[Menu] Please enter a number!") end
 			end
 		end)
 
@@ -1022,26 +994,18 @@ for i, tabInfo in ipairs(TABS) do
 			local char = LP.Character
 			if char and char:FindFirstChild("Humanoid") then
 				local num = tonumber(text)
-				if num then
-					char.Humanoid.JumpPower = num
-				else
-					warn("[Menu] Please enter a number!")
-				end
+				if num then char.Humanoid.JumpPower = num else warn("[Menu] Please enter a number!") end
 			end
 		end)
 
 		createButton(page, { Name = "Reset Speed (16)", Callback = function()
 			local char = LP.Character
-			if char and char:FindFirstChild("Humanoid") then
-				char.Humanoid.WalkSpeed = 16
-			end
+			if char and char:FindFirstChild("Humanoid") then char.Humanoid.WalkSpeed = 16 end
 		end })
 
 		createButton(page, { Name = "Reset Jump (50)", Callback = function()
 			local char = LP.Character
-			if char and char:FindFirstChild("Humanoid") then
-				char.Humanoid.JumpPower = 50
-			end
+			if char and char:FindFirstChild("Humanoid") then char.Humanoid.JumpPower = 50 end
 		end })
 	end
 
