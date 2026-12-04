@@ -31,6 +31,14 @@ local isFlying = false
 local flyConnection = nil
 local isAutoFishing = false
 local autoFishThread = nil
+local autoFishBtnLabel = nil
+local flyBtnLabel = nil
+
+local function setAutoFishButtonText(enabled)
+	if autoFishBtnLabel then
+		autoFishBtnLabel.Text = enabled and "Auto Fish: ON" or "Auto Fish: OFF"
+	end
+end
 
 -- ==========================================================
 -- FUNCTIONS
@@ -80,6 +88,113 @@ local function toggleFly()
 	end
 end
 
+local function findHotbar()
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	if playerGui then
+		local nsUi = playerGui:FindFirstChild("NS_UI")
+		if nsUi then
+			local root = nsUi:FindFirstChild("Root")
+			if root and root:FindFirstChild("Hotbar") then
+				return root.Hotbar
+			end
+		end
+	end
+
+	local nsCore = CoreGui:FindFirstChild("NS_UI")
+	if nsCore then
+		local root = nsCore:FindFirstChild("Root")
+		if root and root:FindFirstChild("Hotbar") then
+			return root.Hotbar
+		end
+	end
+
+	return nil
+end
+
+local function getSlotText(slotObj)
+	if slotObj:IsA("TextButton") or slotObj:IsA("TextLabel") then
+		return slotObj.Text
+	end
+	local lbl = slotObj:FindFirstChildWhichIsA("TextLabel", true) or slotObj:FindFirstChildWhichIsA("TextButton", true)
+	return lbl and lbl.Text or nil
+end
+
+local function clickGuiObject(obj)
+	if not obj then return end
+	if firesignal then
+		for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
+			if obj[sigName] then
+				pcall(function()
+					firesignal(obj[sigName])
+				end)
+			end
+		end
+	end
+	if obj:IsA("GuiButton") then
+		pcall(function()
+			obj:Activate()
+		end)
+	end
+end
+
+local function findBottleRod()
+	local backpack = LP:FindFirstChild("Backpack")
+	if backpack then
+		local rodInBackpack = backpack:FindFirstChild("Bottle Rod", true)
+		if rodInBackpack then
+			return rodInBackpack
+		end
+	end
+
+	local char = LP.Character
+	if char then
+		local rodInChar = char:FindFirstChild("Bottle Rod", true)
+		if rodInChar then
+			return rodInChar
+		end
+	end
+
+	return nil
+end
+
+local function equipBottleRodIfInBackpack()
+	local backpack = LP:FindFirstChild("Backpack")
+	local bottleRod = findBottleRod()
+
+	-- Если Bottle Rod уже не в Backpack (например, уже в Character / у игрока) — сразу начинаем рыбалку
+	if not bottleRod or not backpack or bottleRod.Parent ~= backpack then
+		return true
+	end
+
+	local hotbar = findHotbar()
+	if not hotbar then
+		warn("[AutoFish] Hotbar (NS_UI -> Root -> Hotbar) not found.")
+		return true
+	end
+
+	for _, child in ipairs(hotbar:GetChildren()) do
+		if string.match(child.Name, "^Slot%d+$") then
+			local txt = getSlotText(child)
+			if txt == "Bottle" then
+				clickGuiObject(child)
+				break
+			end
+		end
+	end
+
+	-- Ждём, пока Bottle Rod перестанет лежать в Backpack (перейдёт к персонажу/игроку)
+	local deadline = os.clock() + 1.5
+	while isAutoFishing and os.clock() < deadline do
+		local currentBackpack = LP:FindFirstChild("Backpack")
+		if not bottleRod.Parent or not currentBackpack or bottleRod.Parent ~= currentBackpack then
+			break
+		end
+		task.wait(0.05)
+	end
+
+	return true
+end
+
 local function setAutoFish(enabled)
 	isAutoFishing = enabled
 
@@ -88,8 +203,11 @@ local function setAutoFish(enabled)
 			task.cancel(autoFishThread)
 			autoFishThread = nil
 		end
+		setAutoFishButtonText(false)
 		return
 	end
+
+	setAutoFishButtonText(true)
 
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local fishCharge = remotes:WaitForChild("FishCharge")
@@ -100,73 +218,91 @@ local function setAutoFish(enabled)
 	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
-		while isAutoFishing do
-			local biteData = nil
-			local biteReceived = false
-			local conn
-			conn = fishingEvent.OnClientEvent:Connect(function(eventType, payload)
-				if eventType == "Bite" then
-					biteData = payload
-					biteReceived = true
-					if conn then
-						conn:Disconnect()
-						conn = nil
-					end
-				end
-			end)
-
-			pcall(function()
-				fishCharge:FireServer(true)
-			end)
-
-			if not isAutoFishing then
-				if conn then conn:Disconnect() end
-				break
-			end
-
-			pcall(function()
-				castLine:InvokeServer(1, castDirection)
-			end)
-
-			if not isAutoFishing then
-				if conn then conn:Disconnect() end
-				break
-			end
-
-			while isAutoFishing and not biteReceived do
-				task.wait(0.05)
-			end
-
-			if conn then
-				conn:Disconnect()
-				conn = nil
-			end
-
-			if not isAutoFishing then break end
-
-			local castId = (typeof(biteData) == "table" and biteData.castId) or 2407
-
-			pcall(function()
-				hookFish:InvokeServer(castId)
-			end)
-
-			if not isAutoFishing then break end
-
-			pcall(function()
-				minigameResult:InvokeServer(castId, true, 30, 71)
-			end)
-
-			task.wait(0.35)
+		local ready = equipBottleRodIfInBackpack()
+		if not ready or not isAutoFishing then
+			isAutoFishing = false
+			autoFishThread = nil
+			setAutoFishButtonText(false)
+			return
 		end
+
+		local biteData = nil
+		local biteReceived = false
+		local conn
+		conn = fishingEvent.OnClientEvent:Connect(function(eventType, payload)
+			if eventType == "Bite" then
+				biteData = payload
+				biteReceived = true
+				if conn then
+					conn:Disconnect()
+					conn = nil
+				end
+			end
+		end)
+
+		pcall(function()
+			fishCharge:FireServer(true)
+		end)
+
+		if not isAutoFishing then
+			if conn then conn:Disconnect() end
+			autoFishThread = nil
+			setAutoFishButtonText(false)
+			return
+		end
+
+		pcall(function()
+			castLine:InvokeServer(1, castDirection)
+		end)
+
+		if not isAutoFishing then
+			if conn then conn:Disconnect() end
+			autoFishThread = nil
+			setAutoFishButtonText(false)
+			return
+		end
+
+		while isAutoFishing and not biteReceived do
+			task.wait(0.05)
+		end
+
+		if conn then
+			conn:Disconnect()
+			conn = nil
+		end
+
+		if not isAutoFishing then
+			autoFishThread = nil
+			setAutoFishButtonText(false)
+			return
+		end
+
+		local castId = (typeof(biteData) == "table" and biteData.castId) or 2407
+
+		pcall(function()
+			hookFish:InvokeServer(castId)
+		end)
+
+		if not isAutoFishing then
+			autoFishThread = nil
+			setAutoFishButtonText(false)
+			return
+		end
+
+		pcall(function()
+			minigameResult:InvokeServer(castId, true, 30, 71)
+		end)
+
+		-- Выполняется один раз; повторный цикл временно отключён
+		isAutoFishing = false
+		autoFishThread = nil
+		setAutoFishButtonText(false)
 	end)
 end
 
 -- ==========================================================
 -- TABS DATA
 -- ==========================================================
-local autoFishBtnLabel = nil
-local flyBtnLabel = nil
-
 local TABS = {
 	{
 		Name = "Main",
@@ -176,9 +312,6 @@ local TABS = {
 				OnCreated = function(lbl) autoFishBtnLabel = lbl end,
 				Callback = function()
 					setAutoFish(not isAutoFishing)
-					if autoFishBtnLabel then
-						autoFishBtnLabel.Text = isAutoFishing and "Auto Fish: ON" or "Auto Fish: OFF"
-					end
 				end
 			},
 		}
