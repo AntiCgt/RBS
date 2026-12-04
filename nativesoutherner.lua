@@ -93,16 +93,15 @@ local function setAutoFish(enabled)
 
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local fishCharge = remotes:WaitForChild("FishCharge")
+	local castLine = remotes:WaitForChild("CastLine")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
 	local hookFish = remotes:WaitForChild("HookFish")
 	local minigameResult = remotes:WaitForChild("MinigameResult")
+	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
 		while isAutoFishing do
-			-- 1. Отправляем заряд заброса
-			fishCharge:FireServer(true)
-
-			-- 2. Ждем сигнал "Bite" от сервера
+			-- Подключаемся к событию поклёвки заранее, чтобы не пропустить "Bite"
 			local biteData = nil
 			local biteReceived = false
 			local conn
@@ -117,6 +116,26 @@ local function setAutoFish(enabled)
 				end
 			end)
 
+			-- 1. Зарядка и заброс лески
+			pcall(function()
+				fishCharge:FireServer(true)
+			end)
+
+			if not isAutoFishing then
+				if conn then conn:Disconnect() end
+				break
+			end
+
+			pcall(function()
+				castLine:InvokeServer(1, castDirection)
+			end)
+
+			if not isAutoFishing then
+				if conn then conn:Disconnect() end
+				break
+			end
+
+			-- 2. Ждем сигнал "Bite" от сервера
 			while isAutoFishing and not biteReceived do
 				task.wait(0.05)
 			end
@@ -240,7 +259,7 @@ topFix.Size = UDim2.new(1, 0, 0, 12)
 topFix.Position = UDim2.new(0, 0, 1, -12)
 topFix.BackgroundColor3 = CONFIG.PanelColor
 topFix.BorderSizePixel = 0
-topFix.Parent = topBar
+topBar.Parent = topBar
 
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -100, 1, 0)
