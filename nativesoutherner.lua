@@ -348,30 +348,45 @@ end
 
 local cachedBucketSlot = nil
 
-local function scanForBucketOnce()
-	local hotbar = findHotbar()
-	if not hotbar then
-		return nil, "no_hotbar"
+local function findSlotByNames(targetNames)
+	local wanted = {}
+	for _, n in ipairs(targetNames) do
+		wanted[string.lower(n)] = true
 	end
 
-	for _, child in ipairs(hotbar:GetChildren()) do
-		local txt = getSlotText(child) or getAnyText(child)
-		if txt and string.lower(txt) == "bucket" then
-			return child, "direct"
-		end
-	end
-
-	for _, desc in ipairs(hotbar:GetDescendants()) do
-		local txt = getAnyText(desc)
-		if txt and string.lower(txt) == "bucket" then
-			local slot = desc
-			while slot and slot ~= hotbar do
-				if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
-					return slot, "deep"
-				end
-				slot = slot.Parent
+	local function matchesSlotText(txt)
+		if type(txt) ~= "string" or txt == "" then return false end
+		local low = string.lower(txt)
+		if wanted[low] then return true end
+		for k in pairs(wanted) do
+			if string.find(low, k, 1, true) then
+				return true
 			end
-			return desc, "text_obj"
+		end
+		return false
+	end
+
+	local hotbar = findHotbar()
+	if hotbar then
+		for _, child in ipairs(hotbar:GetChildren()) do
+			local txt = getSlotText(child) or getAnyText(child)
+			if matchesSlotText(txt) then
+				return child, "hotbar_direct"
+			end
+		end
+
+		for _, desc in ipairs(hotbar:GetDescendants()) do
+			local txt = getAnyText(desc)
+			if matchesSlotText(txt) then
+				local slot = desc
+				while slot and slot ~= hotbar do
+					if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
+						return slot, "hotbar_deep"
+					end
+					slot = slot.Parent
+				end
+				return desc, "hotbar_text_obj"
+			end
 		end
 	end
 
@@ -379,7 +394,7 @@ local function scanForBucketOnce()
 		if not root then return nil end
 		for _, desc in ipairs(root:GetDescendants()) do
 			local txt = getAnyText(desc)
-			if txt and string.lower(txt) == "bucket" then
+			if matchesSlotText(txt) then
 				local slot = desc
 				local guard = 0
 				while slot and slot.Parent and guard < 8 do
@@ -406,10 +421,14 @@ local function scanForBucketOnce()
 	return nil, "not_found"
 end
 
+local function scanForBucketOnce()
+	return findSlotByNames({ "bucket" })
+end
+
 local function findBucketSlot(timeoutSec)
 	if cachedBucketSlot and cachedBucketSlot.Parent then
 		local txt = getSlotText(cachedBucketSlot) or getAnyText(cachedBucketSlot)
-		if txt and string.lower(txt) == "bucket" then
+		if txt and string.find(string.lower(txt), "bucket", 1, true) then
 			return cachedBucketSlot
 		end
 		cachedBucketSlot = nil
@@ -419,7 +438,10 @@ local function findBucketSlot(timeoutSec)
 	local startClock = os.clock()
 	local logged = false
 
-	while isAutoFishing and (os.clock() - startClock) < waitLimit do
+	while os.clock() - startClock < waitLimit do
+		if isAutoFishing == false and timeoutSec ~= 5 then
+			-- допускаем ручной вызов Sell Cage / Empty Bucket
+		end
 		local slot, how = scanForBucketOnce()
 		if slot then
 			cachedBucketSlot = slot
@@ -485,7 +507,7 @@ local function waitAndGetBucketCount()
 
 	local startClock = os.clock()
 	local logged = false
-	while isAutoFishing and (os.clock() - startClock) < BUCKET_WAIT_TIMEOUT do
+	while (os.clock() - startClock) < BUCKET_WAIT_TIMEOUT do
 		local cur, max = readBucketCountFromSlot(slot)
 		if cur and max then
 			print(string.format("[Bucket] Count: %d/%d", cur, max))
@@ -526,10 +548,23 @@ local function equipBucket()
 		warn("[Bucket] Cannot equip — Bucket slot not found.")
 		return false
 	end
-	print("[Bucket] Equipping Bucket...")
+	print("[Bucket] Equipping Bucket:", slot:GetFullName())
 	clickGuiObjectOnce(slot, 1.15, 18, false)
 	task.wait(0.4)
 	return true
+end
+
+local function tryEquipCageOrBucketForSell()
+	print("[SellCage] Looking for 'Cage' or 'Bucket' slot in UI...")
+	local slot, how = findSlotByNames({ "cage", "bucket" })
+	if slot then
+		print(string.format("[SellCage] Found slot (%s): %s", tostring(how), slot:GetFullName()))
+		clickGuiObjectOnce(slot, 1.15, 18, false)
+		task.wait(0.35)
+		return true
+	end
+	warn("[SellCage] Neither 'Cage' nor 'Bucket' slot found in UI.")
+	return false
 end
 
 local function getCageTarget()
@@ -599,12 +634,19 @@ end
 
 local function teleportTo(position)
 	local char = LP.Character
-	if not char then return false end
+	if not char then
+		warn("[Teleport] Character not found.")
+		return false
+	end
 	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hrp then return false end
+	if not hrp then
+		warn("[Teleport] HumanoidRootPart not found.")
+		return false
+	end
 
 	local look = hrp.CFrame.LookVector
 	hrp.CFrame = CFrame.new(position, position + look)
+	print(string.format("[Teleport] Moved HRP to (%.2f, %.2f, %.2f)", position.X, position.Y, position.Z))
 	return true
 end
 
@@ -644,6 +686,18 @@ local function collectFishIdsFromQuote(quoteResult)
 		end
 	end
 
+	local function scanAnyTableDeep(tbl, depth)
+		if type(tbl) ~= "table" or depth > 6 then return end
+		if tbl.id or tbl.Id or tbl.ID then
+			addId(tbl.id or tbl.Id or tbl.ID)
+		end
+		for _, v in pairs(tbl) do
+			if type(v) == "table" then
+				scanAnyTableDeep(v, depth + 1)
+			end
+		end
+	end
+
 	if type(quoteResult) ~= "table" then
 		return ids
 	end
@@ -660,73 +714,86 @@ local function collectFishIdsFromQuote(quoteResult)
 				end
 			end
 		end
+		if #ids == 0 then
+			scanAnyTableDeep(data, 0)
+		end
 	end
 
 	return ids
 end
 
-local function sellAllFishAtMarket(fishingSpotCFrame)
+local function runSellCageFlow(returnCFrame)
+	print("[SellCage] === Starting Sell Cage flow ===")
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	local loadBike = remotes and remotes:FindFirstChild("LoadBike")
-	local fishFlow = remotes and remotes:FindFirstChild("FishFlow")
+	if not remotes then
+		warn("[SellCage] ReplicatedStorage.Remotes not found.")
+		return false
+	end
+
+	local loadBike = remotes:FindFirstChild("LoadBike")
+	local fishFlow = remotes:FindFirstChild("FishFlow")
+
+	tryEquipCageOrBucketForSell()
 
 	if loadBike then
-		print("[Market] Invoking LoadBike(nil)...")
-		pcall(function()
-			loadBike:InvokeServer(nil)
+		print("[SellCage] Invoking Remotes.LoadBike(nil)...")
+		local okBike, resBike = pcall(function()
+			return loadBike:InvokeServer(nil)
 		end)
+		print("[SellCage] LoadBike result -> ok:", okBike, "res:", tostring(resBike))
 		task.wait(0.35)
 	else
-		warn("[Market] LoadBike remote not found.")
+		warn("[SellCage] Remotes.LoadBike not found.")
 	end
 
 	local counter = findFishMarketCounter()
 	if counter then
+		local counterPos = counter:GetPivot().Position
+		print(string.format("[SellCage] Found Col_Counter (%s) at (%.2f, %.2f, %.2f)",
+			counter:GetFullName(), counterPos.X, counterPos.Y, counterPos.Z))
 		local standPos = getStandPositionNearTarget(counter, { 2.5, 3.5, 4.5, 5.5 })
-		print("[Market] Teleporting to Col_Counter:", standPos)
+		print(string.format("[SellCage] Teleporting near Col_Counter -> (%.2f, %.2f, %.2f)",
+			standPos.X, standPos.Y, standPos.Z))
 		teleportTo(standPos)
 		task.wait(0.45)
 	else
-		warn("[Market] Col_Counter not found in Workspace.Map.Village.FishMarket.Collision")
+		warn("[SellCage] Workspace.Map.Village.FishMarket.Collision.Col_Counter not found.")
 	end
 
 	if not fishFlow then
-		warn("[Market] FishFlow remote not found.")
+		warn("[SellCage] Remotes.FishFlow not found.")
 		return false
 	end
 
-	print("[Market] Invoking FishFlow('SellQuote')...")
+	print("[SellCage] Invoking Remotes.FishFlow('SellQuote')...")
 	local okQuote, quoteRes = pcall(function()
 		return fishFlow:InvokeServer("SellQuote")
 	end)
+	print("[SellCage] SellQuote result -> ok:", okQuote, "type:", type(quoteRes))
 
 	if not okQuote or type(quoteRes) ~= "table" then
-		warn("[Market] SellQuote failed or returned non-table.")
+		warn("[SellCage] SellQuote failed or returned invalid data:", tostring(quoteRes))
 		return false
 	end
 
 	local ids = collectFishIdsFromQuote(quoteRes)
-	print(string.format("[Market] Collected %d fish IDs from SellQuote.", #ids))
+	print(string.format("[SellCage] Collected %d IDs: %s", #ids, #ids > 0 and table.concat(ids, ", ") or "<none>"))
 
 	if #ids > 0 then
-		print("[Market] Invoking FishFlow('SellALL')...")
-		local okSell, sellErr = pcall(function()
+		print("[SellCage] Invoking Remotes.FishFlow('SellALL', ids, {})...")
+		local okSell, sellRes = pcall(function()
 			return fishFlow:InvokeServer("SellALL", ids, {})
 		end)
-		if not okSell then
-			warn("[Market] SellALL error:", tostring(sellErr))
-		else
-			print("[Market] SellALL completed.")
-		end
+		print("[SellCage] SellALL result -> ok:", okSell, "res:", tostring(sellRes))
 	else
-		print("[Market] No fish IDs found in SellQuote, skipping SellALL.")
+		warn("[SellCage] No IDs to sell from SellQuote.")
 	end
 
 	task.wait(0.35)
 
-	if fishingSpotCFrame then
-		print("[Market] Teleporting back to fishing spot.")
-		teleportTo(fishingSpotCFrame.Position)
+	if returnCFrame then
+		print("[SellCage] Teleporting back to saved position...")
+		teleportTo(returnCFrame.Position)
 		task.wait(0.3)
 	end
 
@@ -735,6 +802,7 @@ local function sellAllFishAtMarket(fishingSpotCFrame)
 	ensureBottleRodEquipped()
 	task.wait(0.3)
 
+	print("[SellCage] === Sell Cage flow finished ===")
 	return true
 end
 
@@ -770,9 +838,15 @@ end
 
 local function emptyBucketAtCage()
 	local char = LP.Character
-	if not char then return false end
+	if not char then
+		warn("[Bucket] Character not found.")
+		return false
+	end
 	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hrp then return false end
+	if not hrp then
+		warn("[Bucket] HumanoidRootPart not found.")
+		return false
+	end
 
 	local originalCFrame = hrp.CFrame
 	print("[Bucket] Saved fishing position.")
@@ -795,14 +869,14 @@ local function emptyBucketAtCage()
 
 	local okPour, pourResult = invokePourBucket()
 	if okPour and isCageFullResponse(pourResult) then
-		print("[Bucket] CAGE_FULL received -> going to sell fish at FishMarket.")
-		sellAllFishAtMarket(originalCFrame)
+		print("[Bucket] CAGE_FULL received -> running Sell Cage flow.")
+		runSellCageFlow(originalCFrame)
 		return true
 	end
 
 	local emptyDeadline = os.clock() + 4
 	local lastPour = os.clock()
-	while isAutoFishing and os.clock() < emptyDeadline do
+	while (isAutoFishing or true) and os.clock() < emptyDeadline do
 		local cur, max = getBucketCount()
 		if cur and cur == 0 then
 			print("[Bucket] Bucket emptied successfully.")
@@ -812,8 +886,8 @@ local function emptyBucketAtCage()
 			lastPour = os.clock()
 			local okRetry, resRetry = invokePourBucket()
 			if okRetry and isCageFullResponse(resRetry) then
-				print("[Bucket] CAGE_FULL received -> going to sell fish at FishMarket.")
-				sellAllFishAtMarket(originalCFrame)
+				print("[Bucket] CAGE_FULL received on retry -> running Sell Cage flow.")
+				runSellCageFlow(originalCFrame)
 				return true
 			end
 		end
@@ -1166,6 +1240,18 @@ local TABS = {
 						if not wasAuto then
 							isAutoFishing = false
 						end
+					end)
+				end
+			},
+			{
+				Name = "Sell Cage",
+				Callback = function()
+					task.spawn(function()
+						print("[SellCage] Manual Sell Cage button pressed.")
+						local char = LP.Character
+						local hrp = char and char:FindFirstChild("HumanoidRootPart")
+						local savedCF = hrp and hrp.CFrame or nil
+						runSellCageFlow(savedCF)
 					end)
 				end
 			},
