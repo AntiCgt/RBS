@@ -392,13 +392,19 @@ local function findCentreBar()
 	if playerGui then
 		local nsUi = playerGui:FindFirstChild("NS_UI")
 		if nsUi then
-			local bar = nsUi:FindFirstChild("CentreBar")
-			if bar then return bar end
+			local root = nsUi:FindFirstChild("Root")
+			if root then
+				local bar = root:FindFirstChild("CentreBar")
+				if bar then return bar end
+			end
 		end
 	end
 	local nsCore = CoreGui:FindFirstChild("NS_UI")
 	if nsCore then
-		return nsCore:FindFirstChild("CentreBar")
+		local root = nsCore:FindFirstChild("Root")
+		if root then
+			return root:FindFirstChild("CentreBar")
+		end
 	end
 	return nil
 end
@@ -493,7 +499,6 @@ local function playMiniGame()
 	print("[AutoFish] Mini-game ended (CentreBar gone).")
 	return true
 end
-
 -- ==========================================================
 -- AUTO FISH
 -- ==========================================================
