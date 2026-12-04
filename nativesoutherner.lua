@@ -26,6 +26,7 @@ local CONFIG = {
 }
 
 local BITE_TIMEOUT = 60
+local BUCKET_WAIT_TIMEOUT = 25
 
 -- ==========================================================
 -- STATES
@@ -316,8 +317,21 @@ local function ensureBottleRodEquipped()
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
+local function unequipRodIfEquipped()
+	if not isBottleRodEquipped() then return end
+	local hotbar = findHotbar()
+	if not hotbar then return end
+	for _, child in ipairs(hotbar:GetChildren()) do
+		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bottle" then
+			clickGuiObjectOnce(child, 1.15, 18, false)
+			task.wait(0.25)
+			break
+		end
+	end
+end
+
 -- ==========================================================
--- BUCKET LOGIC
+-- BUCKET & MARKET LOGIC
 -- ==========================================================
 local function getAnyText(obj)
 	if not obj then return nil end
@@ -392,7 +406,7 @@ local function scanForBucketOnce()
 	return nil, "not_found"
 end
 
-local function findBucketSlot()
+local function findBucketSlot(timeoutSec)
 	if cachedBucketSlot and cachedBucketSlot.Parent then
 		local txt = getSlotText(cachedBucketSlot) or getAnyText(cachedBucketSlot)
 		if txt and string.lower(txt) == "bucket" then
@@ -401,28 +415,30 @@ local function findBucketSlot()
 		cachedBucketSlot = nil
 	end
 
-	for attempt = 1, 8 do
+	local waitLimit = timeoutSec or BUCKET_WAIT_TIMEOUT
+	local startClock = os.clock()
+	local logged = false
+
+	while isAutoFishing and (os.clock() - startClock) < waitLimit do
 		local slot, how = scanForBucketOnce()
 		if slot then
 			cachedBucketSlot = slot
-			print(string.format("[Bucket] Found (attempt %d, via %s): %s", attempt, tostring(how), slot:GetFullName()))
+			print(string.format("[Bucket] Found after %.1fs (via %s): %s", os.clock() - startClock, tostring(how), slot:GetFullName()))
 			return slot
 		end
-		if attempt == 1 then
-			print("[Bucket] Slot not ready yet, retrying...")
+		if not logged then
+			logged = true
+			print("[Bucket] Waiting for Bucket slot to appear...")
 		end
 		task.wait(0.25)
 	end
 
-	print("[Bucket] Slot with text 'Bucket' not found after retries.")
+	print("[Bucket] Slot with text 'Bucket' not found within timeout.")
 	return nil
 end
 
-local function getBucketCount()
-	local slot = findBucketSlot()
-	if not slot then
-		return nil, nil
-	end
+local function readBucketCountFromSlot(slot)
+	if not slot then return nil, nil end
 
 	local countLabel = slot:FindFirstChild("Count", true)
 	if not countLabel then
@@ -449,24 +465,55 @@ local function getBucketCount()
 	end
 
 	if not countLabel then
-		print("[Bucket] Count label not found.")
 		return nil, nil
 	end
 
 	local text = getAnyText(countLabel) or ""
 	local current, max = string.match(text, "^(%d+)%s*/%s*(%d+)$")
 	if current and max then
-		current, max = tonumber(current), tonumber(max)
-		print(string.format("[Bucket] Count: %d/%d", current, max))
-		return current, max
+		return tonumber(current), tonumber(max)
 	end
 
-	print("[Bucket] Failed to parse Count text:", text)
 	return nil, nil
 end
 
+local function waitAndGetBucketCount()
+	local slot = findBucketSlot(BUCKET_WAIT_TIMEOUT)
+	if not slot then
+		return nil, nil
+	end
+
+	local startClock = os.clock()
+	local logged = false
+	while isAutoFishing and (os.clock() - startClock) < BUCKET_WAIT_TIMEOUT do
+		local cur, max = readBucketCountFromSlot(slot)
+		if cur and max then
+			print(string.format("[Bucket] Count: %d/%d", cur, max))
+			return cur, max
+		end
+		if not logged then
+			logged = true
+			print("[Bucket] Waiting for Bucket count X/Y to appear...")
+		end
+		task.wait(0.25)
+	end
+
+	print("[Bucket] Count label did not appear within timeout.")
+	return nil, nil
+end
+
+local function getBucketCount()
+	local slot = findBucketSlot(5)
+	if not slot then return nil, nil end
+	local cur, max = readBucketCountFromSlot(slot)
+	if cur and max then
+		print(string.format("[Bucket] Count: %d/%d", cur, max))
+	end
+	return cur, max
+end
+
 local function isBucketFull()
-	local current, max = getBucketCount()
+	local current, max = waitAndGetBucketCount()
 	if current and max and max > 0 then
 		return current >= max
 	end
@@ -474,7 +521,7 @@ local function isBucketFull()
 end
 
 local function equipBucket()
-	local slot = findBucketSlot()
+	local slot = findBucketSlot(BUCKET_WAIT_TIMEOUT)
 	if not slot then
 		warn("[Bucket] Cannot equip — Bucket slot not found.")
 		return false
@@ -505,59 +552,49 @@ local function raycastGround(origin)
 	return nil, nil
 end
 
-local function getStandPositionNearCage(cage)
-	local pivot = cage:GetPivot()
-	local cagePos = pivot.Position
-	local maxDist = 8
+local function getStandPositionNearTarget(targetInstance, fallbackRadiusList)
+	local pivot = targetInstance:GetPivot()
+	local targetPos = pivot.Position
 
 	local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-	local playerPos = hrp and hrp.Position or cagePos
+	local playerPos = hrp and hrp.Position or targetPos
 
 	local candidates = {}
-	local radii = { 3, 4, 5, 6, 2.5, 7 }
+	local radii = fallbackRadiusList or { 3, 4, 5, 6, 2.5, 7 }
 	local angles = 12
 
 	for _, radius in ipairs(radii) do
 		for i = 0, angles - 1 do
 			local angle = (i / angles) * math.pi * 2
 			local offset = Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
-			local probe = Vector3.new(cagePos.X + offset.X, cagePos.Y + 5, cagePos.Z + offset.Z)
+			local probe = Vector3.new(targetPos.X + offset.X, targetPos.Y + 5, targetPos.Z + offset.Z)
 			local groundPos = raycastGround(probe)
 			if groundPos then
 				local standPos = groundPos + Vector3.new(0, 3, 0)
-				local distToCage = (Vector3.new(standPos.X, cagePos.Y, standPos.Z) - cagePos).Magnitude
+				local distToTarget = (Vector3.new(standPos.X, targetPos.Y, standPos.Z) - targetPos).Magnitude
 				local distToPlayer = (standPos - playerPos).Magnitude
-
-				if distToCage <= maxDist + 1.5 then
-					table.insert(candidates, {
-						pos = standPos,
-						distToCage = distToCage,
-						distToPlayer = distToPlayer,
-					})
-				end
+				table.insert(candidates, {
+					pos = standPos,
+					distToTarget = distToTarget,
+					distToPlayer = distToPlayer,
+				})
 			end
 		end
 	end
 
 	if #candidates == 0 then
-		print("[Bucket] No good ground found, using fallback near cage.")
-		local fallbackGround = raycastGround(cagePos + Vector3.new(0, 10, 0))
+		local fallbackGround = raycastGround(targetPos + Vector3.new(0, 10, 0))
 		if fallbackGround then
 			return fallbackGround + Vector3.new(0, 3, 0)
 		end
-		return cagePos + Vector3.new(0, 5, 0)
+		return targetPos + Vector3.new(0, 4, 0)
 	end
 
 	table.sort(candidates, function(a, b)
-		local scoreA = a.distToPlayer + a.distToCage * 0.3
-		local scoreB = b.distToPlayer + b.distToCage * 0.3
-		return scoreA < scoreB
+		return (a.distToPlayer + a.distToTarget * 0.3) < (b.distToPlayer + b.distToTarget * 0.3)
 	end)
 
-	local best = candidates[1]
-	print(string.format("[Bucket] Stand pos found: distToCage=%.1f, distToPlayer=%.1f, candidates=%d",
-		best.distToCage, best.distToPlayer, #candidates))
-	return best.pos
+	return candidates[1].pos
 end
 
 local function teleportTo(position)
@@ -571,12 +608,142 @@ local function teleportTo(position)
 	return true
 end
 
+local function findFishMarketCounter()
+	local mapObj = workspace:FindFirstChild("Map")
+	local village = mapObj and mapObj:FindFirstChild("Village")
+	local fishMarket = village and village:FindFirstChild("FishMarket")
+	local collision = fishMarket and fishMarket:FindFirstChild("Collision")
+	if collision and collision:FindFirstChild("Col_Counter") then
+		return collision.Col_Counter
+	end
+	if fishMarket then
+		return fishMarket:FindFirstChild("Col_Counter", true)
+	end
+	return nil
+end
+
+local function collectFishIdsFromQuote(quoteResult)
+	local ids = {}
+	local seen = {}
+
+	local function addId(val)
+		if type(val) == "string" and val ~= "" and not seen[val] then
+			seen[val] = true
+			table.insert(ids, val)
+		end
+	end
+
+	local function scanItemsArray(arr)
+		if type(arr) ~= "table" then return end
+		for _, item in pairs(arr) do
+			if type(item) == "table" then
+				addId(item.id or item.Id or item.ID)
+			elseif type(item) == "string" then
+				addId(item)
+			end
+		end
+	end
+
+	if type(quoteResult) ~= "table" then
+		return ids
+	end
+
+	local data = quoteResult.data or quoteResult
+	if type(data) == "table" then
+		scanItemsArray(data.items)
+		if type(data.sources) == "table" then
+			scanItemsArray(data.sources.items)
+			for _, src in pairs(data.sources) do
+				if type(src) == "table" then
+					scanItemsArray(src.items)
+					scanItemsArray(src)
+				end
+			end
+		end
+	end
+
+	return ids
+end
+
+local function sellAllFishAtMarket(fishingSpotCFrame)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local loadBike = remotes and remotes:FindFirstChild("LoadBike")
+	local fishFlow = remotes and remotes:FindFirstChild("FishFlow")
+
+	if loadBike then
+		print("[Market] Invoking LoadBike(nil)...")
+		pcall(function()
+			loadBike:InvokeServer(nil)
+		end)
+		task.wait(0.35)
+	else
+		warn("[Market] LoadBike remote not found.")
+	end
+
+	local counter = findFishMarketCounter()
+	if counter then
+		local standPos = getStandPositionNearTarget(counter, { 2.5, 3.5, 4.5, 5.5 })
+		print("[Market] Teleporting to Col_Counter:", standPos)
+		teleportTo(standPos)
+		task.wait(0.45)
+	else
+		warn("[Market] Col_Counter not found in Workspace.Map.Village.FishMarket.Collision")
+	end
+
+	if not fishFlow then
+		warn("[Market] FishFlow remote not found.")
+		return false
+	end
+
+	print("[Market] Invoking FishFlow('SellQuote')...")
+	local okQuote, quoteRes = pcall(function()
+		return fishFlow:InvokeServer("SellQuote")
+	end)
+
+	if not okQuote or type(quoteRes) ~= "table" then
+		warn("[Market] SellQuote failed or returned non-table.")
+		return false
+	end
+
+	local ids = collectFishIdsFromQuote(quoteRes)
+	print(string.format("[Market] Collected %d fish IDs from SellQuote.", #ids))
+
+	if #ids > 0 then
+		print("[Market] Invoking FishFlow('SellALL')...")
+		local okSell, sellErr = pcall(function()
+			return fishFlow:InvokeServer("SellALL", ids, {})
+		end)
+		if not okSell then
+			warn("[Market] SellALL error:", tostring(sellErr))
+		else
+			print("[Market] SellALL completed.")
+		end
+	else
+		print("[Market] No fish IDs found in SellQuote, skipping SellALL.")
+	end
+
+	task.wait(0.35)
+
+	if fishingSpotCFrame then
+		print("[Market] Teleporting back to fishing spot.")
+		teleportTo(fishingSpotCFrame.Position)
+		task.wait(0.3)
+	end
+
+	unequipRodIfEquipped()
+	task.wait(0.25)
+	ensureBottleRodEquipped()
+	task.wait(0.3)
+
+	return true
+end
+
 local function invokePourBucket()
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local fishBucket = remotes and remotes:FindFirstChild("FishBucket")
 	if not fishBucket then
 		warn("[Bucket] ReplicatedStorage.Remotes.FishBucket not found.")
-		return false
+		return false, nil
 	end
 
 	print("[Bucket] Invoking FishBucket('Pour')...")
@@ -585,9 +752,20 @@ local function invokePourBucket()
 	end)
 	if not ok then
 		warn("[Bucket] FishBucket('Pour') error:", tostring(result))
-		return false
+		return false, nil
 	end
-	return true
+	return true, result
+end
+
+local function isCageFullResponse(result)
+	if type(result) ~= "table" then return false end
+	if result.ok == false and result.key == "CAGE_FULL" then
+		return true
+	end
+	if type(result[1]) == "table" and result[1].ok == false and result[1].key == "CAGE_FULL" then
+		return true
+	end
+	return false
 end
 
 local function emptyBucketAtCage()
@@ -610,12 +788,17 @@ local function emptyBucketAtCage()
 		return false
 	end
 
-	local standPos = getStandPositionNearCage(cage)
+	local standPos = getStandPositionNearTarget(cage, { 3, 4, 5, 6, 2.5, 7 })
 	print("[Bucket] Teleporting to cage area:", standPos)
 	teleportTo(standPos)
 	task.wait(0.4)
 
-	invokePourBucket()
+	local okPour, pourResult = invokePourBucket()
+	if okPour and isCageFullResponse(pourResult) then
+		print("[Bucket] CAGE_FULL received -> going to sell fish at FishMarket.")
+		sellAllFishAtMarket(originalCFrame)
+		return true
+	end
 
 	local emptyDeadline = os.clock() + 4
 	local lastPour = os.clock()
@@ -627,7 +810,12 @@ local function emptyBucketAtCage()
 		end
 		if os.clock() - lastPour >= 1.2 then
 			lastPour = os.clock()
-			invokePourBucket()
+			local okRetry, resRetry = invokePourBucket()
+			if okRetry and isCageFullResponse(resRetry) then
+				print("[Bucket] CAGE_FULL received -> going to sell fish at FishMarket.")
+				sellAllFishAtMarket(originalCFrame)
+				return true
+			end
 		end
 		task.wait(0.25)
 	end
@@ -638,6 +826,8 @@ local function emptyBucketAtCage()
 	teleportTo(originalCFrame.Position)
 	task.wait(0.25)
 
+	unequipRodIfEquipped()
+	task.wait(0.2)
 	ensureBottleRodEquipped()
 	task.wait(0.3)
 
@@ -890,7 +1080,7 @@ local function setAutoFish(enabled)
 		local waitStart = os.clock()
 		while isAutoFishing and not biteReceived do
 			if (os.clock() - waitStart) >= BITE_TIMEOUT then
-				print("[AutoFish] Bite cooldown reached, recast required.")
+				print("[AutoFish] Bite cooldown reached, checking bucket...")
 				break
 			end
 			task.wait(0.05)
@@ -904,6 +1094,7 @@ local function setAutoFish(enabled)
 
 		if not biteReceived then
 			releaseHeldMouse()
+			checkAndEmptyBucketIfNeeded()
 			return false
 		end
 
@@ -912,7 +1103,6 @@ local function setAutoFish(enabled)
 		local played = playMiniGame()
 
 		if played and isAutoFishing then
-			task.wait(1.2)
 			checkAndEmptyBucketIfNeeded()
 		end
 
