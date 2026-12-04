@@ -25,6 +25,8 @@ local CONFIG = {
 	LineColor   = Color3.fromRGB(38, 38, 38),
 }
 
+local BITE_TIMEOUT = 60
+
 -- ==========================================================
 -- STATES
 -- ==========================================================
@@ -856,6 +858,9 @@ local function setAutoFish(enabled)
 	local function runOneCycle()
 		if not isAutoFishing then return false end
 
+		ensureBottleRodEquipped()
+		if not isAutoFishing then return false end
+
 		local biteReceived = false
 		local conn
 		conn = fishingEvent.OnClientEvent:Connect(function(eventType)
@@ -881,13 +886,23 @@ local function setAutoFish(enabled)
 			return false
 		end
 
-		print("[AutoFish] Waiting for Bite...")
+		print(string.format("[AutoFish] Waiting for Bite (cooldown %ds)...", BITE_TIMEOUT))
+		local waitStart = os.clock()
 		while isAutoFishing and not biteReceived do
+			if (os.clock() - waitStart) >= BITE_TIMEOUT then
+				print("[AutoFish] Bite cooldown reached, recast required.")
+				break
+			end
 			task.wait(0.05)
 		end
 
 		if conn then conn:Disconnect() conn = nil end
 		if not isAutoFishing then
+			releaseHeldMouse()
+			return false
+		end
+
+		if not biteReceived then
 			releaseHeldMouse()
 			return false
 		end
@@ -926,7 +941,7 @@ local function setAutoFish(enabled)
 				if not isAutoFishing then break end
 				print("[AutoFish] Animation done, starting next cycle...")
 			else
-				print("[AutoFish] Cycle failed, retrying in 1.2s...")
+				print("[AutoFish] Recasting in 1.2s...")
 				task.wait(1.2)
 			end
 		end
@@ -1140,7 +1155,7 @@ do
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			floatBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
