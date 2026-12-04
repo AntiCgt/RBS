@@ -672,15 +672,15 @@ local function findFishMarketCounter()
 	return nil
 end
 
-local function isTooFastError(res)
-	if type(res) ~= "table" then return false end
-	if res.ok == false and res.key == "TOO_FAST" then
-		return true
+local function getErrorKey(res)
+	if type(res) ~= "table" then return nil end
+	if res.ok == false and type(res.key) == "string" then
+		return res.key
 	end
-	if type(res[1]) == "table" and res[1].ok == false and res[1].key == "TOO_FAST" then
-		return true
+	if type(res[1]) == "table" and res[1].ok == false and type(res[1].key) == "string" then
+		return res[1].key
 	end
-	return false
+	return nil
 end
 
 local function describeTableKeys(tbl)
@@ -750,28 +750,84 @@ local function collectFishIdsFromQuote(quoteResult)
 	return ids
 end
 
-local function invokeSellQuoteWithRetry(fishFlow, maxAttempts)
+local function teleportNearCounter(counter)
+	if not counter then return false end
+	local counterPos = counter:GetPivot().Position
+	local standPos = getStandPositionNearTarget(counter, { 2.5, 3.5, 4.5, 5.5 })
+	print(string.format("[SellCage] Teleporting near Col_Counter -> (%.2f, %.2f, %.2f)",
+		standPos.X, standPos.Y, standPos.Z))
+	return teleportTo(standPos)
+end
+
+local function invokeSellQuoteWithRetry(fishFlow, counter, maxAttempts)
 	maxAttempts = maxAttempts or 6
 	for attempt = 1, maxAttempts do
+		if counter then
+			teleportNearCounter(counter)
+			task.wait(0.35)
+		end
 		print(string.format("[SellCage] Invoking FishFlow('SellQuote') (attempt %d/%d)...", attempt, maxAttempts))
 		local okQuote, quoteRes = pcall(function()
 			return fishFlow:InvokeServer("SellQuote")
 		end)
 
+		local errKey = okQuote and getErrorKey(quoteRes) or nil
 		if not okQuote then
 			warn("[SellCage] SellQuote pcall error:", tostring(quoteRes))
 			task.wait(1.5)
-		elseif isTooFastError(quoteRes) then
+		elseif errKey == "TOO_FAST" then
 			local waitSec = 1.5 + (attempt - 1) * 0.4
 			warn(string.format("[SellCage] SellQuote returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
 			task.wait(waitSec)
+		elseif errKey == "TOO_FAR" then
+			warn("[SellCage] SellQuote returned TOO_FAR -> re-teleporting closer to Col_Counter...")
+			if counter then
+				teleportTo(counter:GetPivot().Position + Vector3.new(0, 2, 2))
+			end
+			task.wait(1.0)
 		else
 			print("[SellCage] SellQuote received -> type:", type(quoteRes), "keys:", describeTableKeys(quoteRes))
 			return true, quoteRes
 		end
 	end
 
-	warn("[SellCage] SellQuote failed after retries (possibly still TOO_FAST).")
+	warn("[SellCage] SellQuote failed after retries.")
+	return false, nil
+end
+
+local function invokeSellAllWithRetry(fishFlow, counter, ids, maxAttempts)
+	maxAttempts = maxAttempts or 6
+	for attempt = 1, maxAttempts do
+		if counter then
+			teleportNearCounter(counter)
+			task.wait(0.35)
+		end
+		print(string.format("[SellCage] Invoking FishFlow('SellALL', %d IDs, {}) (attempt %d/%d)...", #ids, attempt, maxAttempts))
+		local okSell, sellRes = pcall(function()
+			return fishFlow:InvokeServer("SellALL", ids, {})
+		end)
+
+		local errKey = okSell and getErrorKey(sellRes) or nil
+		if not okSell then
+			warn("[SellCage] SellALL pcall error:", tostring(sellRes))
+			task.wait(1.5)
+		elseif errKey == "TOO_FAR" then
+			warn("[SellCage] SellALL returned TOO_FAR -> staying at Col_Counter and retrying...")
+			if counter then
+				teleportTo(counter:GetPivot().Position + Vector3.new(0, 2, 2))
+			end
+			task.wait(1.0)
+		elseif errKey == "TOO_FAST" then
+			local waitSec = 1.5 + (attempt - 1) * 0.4
+			warn(string.format("[SellCage] SellALL returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
+			task.wait(waitSec)
+		else
+			print("[SellCage] SellALL result -> ok:", okSell, "res:", describeTableKeys(sellRes))
+			return true, sellRes
+		end
+	end
+
+	warn("[SellCage] SellALL did not succeed after retries.")
 	return false, nil
 end
 
@@ -804,10 +860,7 @@ local function runSellCageFlow(returnCFrame)
 		local counterPos = counter:GetPivot().Position
 		print(string.format("[SellCage] Found Col_Counter (%s) at (%.2f, %.2f, %.2f)",
 			counter:GetFullName(), counterPos.X, counterPos.Y, counterPos.Z))
-		local standPos = getStandPositionNearTarget(counter, { 2.5, 3.5, 4.5, 5.5 })
-		print(string.format("[SellCage] Teleporting near Col_Counter -> (%.2f, %.2f, %.2f)",
-			standPos.X, standPos.Y, standPos.Z))
-		teleportTo(standPos)
+		teleportNearCounter(counter)
 		task.wait(0.8)
 	else
 		warn("[SellCage] Workspace.Map.Village.FishMarket.Collision.Col_Counter not found.")
@@ -818,7 +871,7 @@ local function runSellCageFlow(returnCFrame)
 		return false
 	end
 
-	local okQuote, quoteRes = invokeSellQuoteWithRetry(fishFlow, 6)
+	local okQuote, quoteRes = invokeSellQuoteWithRetry(fishFlow, counter, 6)
 	if not okQuote or type(quoteRes) ~= "table" then
 		warn("[SellCage] Could not get valid SellQuote response.")
 		return false
@@ -834,11 +887,11 @@ local function runSellCageFlow(returnCFrame)
 	end
 
 	if #ids > 0 then
-		print("[SellCage] Invoking Remotes.FishFlow('SellALL', ids, {})...")
-		local okSell, sellRes = pcall(function()
-			return fishFlow:InvokeServer("SellALL", ids, {})
-		end)
-		print("[SellCage] SellALL result -> ok:", okSell, "res:", describeTableKeys(sellRes))
+		local soldOk = invokeSellAllWithRetry(fishFlow, counter, ids, 6)
+		if not soldOk then
+			warn("[SellCage] SellALL failed — staying at counter, not teleporting back yet.")
+			return false
+		end
 	else
 		warn("[SellCage] No IDs to sell from SellQuote.")
 	end
@@ -846,7 +899,7 @@ local function runSellCageFlow(returnCFrame)
 	task.wait(0.4)
 
 	if returnCFrame then
-		print("[SellCage] Teleporting back to saved position...")
+		print("[SellCage] Sale complete -> teleporting back to saved position...")
 		teleportTo(returnCFrame.Position)
 		task.wait(0.35)
 	end
@@ -880,14 +933,7 @@ local function invokePourBucket()
 end
 
 local function isCageFullResponse(result)
-	if type(result) ~= "table" then return false end
-	if result.ok == false and result.key == "CAGE_FULL" then
-		return true
-	end
-	if type(result[1]) == "table" and result[1].ok == false and result[1].key == "CAGE_FULL" then
-		return true
-	end
-	return false
+	return getErrorKey(result) == "CAGE_FULL"
 end
 
 local function emptyBucketAtCage()
