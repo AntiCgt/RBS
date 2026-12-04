@@ -519,12 +519,21 @@ end
 -- CAST / BITE
 -- ==========================================================
 local function holdCastButton(duration)
-	local padMain = findPadMain()
+	-- Пробуем найти Pad_main несколько раз (UI может подгружаться с задержкой)
+	local padMain = nil
+	for i = 1, 10 do
+		padMain = findPadMain()
+		if padMain then break end
+		task.wait(0.15)
+	end
+
 	if padMain then
 		print("[AutoFish] Casting -> holding Pad_main for", duration, "s:", padMain:GetFullName())
 		pressAndHoldGuiObject(padMain, 0.85, 16, duration)
+		return true
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
+		return false
 	end
 end
 
@@ -735,7 +744,13 @@ local function setAutoFish(enabled)
 			end
 		end)
 
-		holdCastButton(2)
+		-- Каст: если Pad_main не найден — сразу выходим, не ждём Bite
+		local castOk = holdCastButton(2)
+		if not castOk then
+			if conn then conn:Disconnect() end
+			releaseHeldMouse()
+			return false
+		end
 
 		if not isAutoFishing then
 			if conn then conn:Disconnect() end
@@ -744,12 +759,19 @@ local function setAutoFish(enabled)
 		end
 
 		print("[AutoFish] Waiting for Bite...")
-		while isAutoFishing and not biteReceived do
+		local biteDeadline = os.clock() + 12 -- таймаут на поклёвку
+		while isAutoFishing and not biteReceived and os.clock() < biteDeadline do
 			task.wait(0.05)
 		end
 
 		if conn then conn:Disconnect() conn = nil end
 		if not isAutoFishing then
+			releaseHeldMouse()
+			return false
+		end
+
+		if not biteReceived then
+			print("[AutoFish] Bite timeout, restarting cycle.")
 			releaseHeldMouse()
 			return false
 		end
@@ -760,7 +782,7 @@ local function setAutoFish(enabled)
 
 		-- После успешной ловли проверяем ведро
 		if played and isAutoFishing then
-			task.wait(0.5) -- небольшая пауза, чтобы Count обновился
+			task.wait(0.5) -- пауза, чтобы Count обновился
 			checkAndEmptyBucketIfNeeded()
 		end
 
@@ -781,11 +803,18 @@ local function setAutoFish(enabled)
 			if not isAutoFishing then break end
 
 			if played then
-				print("[AutoFish] Cycle finished successfully, starting next...")
-				task.wait(0.5)
+				-- После поимки рыбы есть анимация ~5 секунд — ждём её
+				print("[AutoFish] Fish caught. Waiting 5s for catch animation...")
+				local animWait = 5
+				local t0 = os.clock()
+				while isAutoFishing and (os.clock() - t0) < animWait do
+					task.wait(0.1)
+				end
+				if not isAutoFishing then break end
+				print("[AutoFish] Animation done, starting next cycle...")
 			else
-				print("[AutoFish] Cycle failed, retrying in 1s...")
-				task.wait(1)
+				print("[AutoFish] Cycle failed, retrying in 1.2s...")
+				task.wait(1.2)
 			end
 		end
 
