@@ -504,37 +504,88 @@ local function getCagePrompt()
 	return cage, prompt
 end
 
-local function getStandPositionNearCage(cage)
-	-- Ищем удобную точку рядом с клеткой
+local function raycastGround(origin)
+	-- Стреляем вниз, ищем твёрдую поверхность
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local char = LP.Character
+	params.FilterDescendantsInstances = { char }
+	params.IgnoreWater = true
+
+	-- Сначала сверху вниз
+	local result = workspace:Raycast(origin + Vector3.new(0, 8, 0), Vector3.new(0, -40, 0), params)
+	if result then
+		return result.Position, result.Normal
+	end
+	return nil, nil
+end
+
+local function getStandPositionNearCage(cage, prompt)
 	local pivot = cage:GetPivot()
-	local pos = pivot.Position
+	local cagePos = pivot.Position
 
-	-- Пробуем несколько оффсетов и выбираем ближайший к земле / игроку
-	local offsets = {
-		Vector3.new(3, 0, 0),
-		Vector3.new(-3, 0, 0),
-		Vector3.new(0, 0, 3),
-		Vector3.new(0, 0, -3),
-		Vector3.new(2.5, 0, 2.5),
-		Vector3.new(-2.5, 0, -2.5),
-	}
+	-- Радиус активации промпта
+	local maxDist = 8
+	if prompt then
+		pcall(function()
+			maxDist = math.max(4, (prompt.MaxActivationDistance or 8) * 0.7)
+		end)
+	end
 
-	local bestPos = pos + Vector3.new(3, 0, 0)
-	local bestDist = math.huge
 	local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-	local playerPos = hrp and hrp.Position or pos
+	local playerPos = hrp and hrp.Position or cagePos
 
-	for _, off in ipairs(offsets) do
-		local candidate = pos + off
-		local dist = (candidate - playerPos).Magnitude
-		if dist < bestDist then
-			bestDist = dist
-			bestPos = candidate
+	-- Много точек по кругу на разных радиусах
+	local candidates = {}
+	local radii = { 3, 4, 5, 6, 2.5, 7 }
+	local angles = 12 -- шагов по кругу
+
+	for _, radius in ipairs(radii) do
+		for i = 0, angles - 1 do
+			local angle = (i / angles) * math.pi * 2
+			local offset = Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+			local probe = Vector3.new(cagePos.X + offset.X, cagePos.Y + 5, cagePos.Z + offset.Z)
+			local groundPos = raycastGround(probe)
+			if groundPos then
+				-- точка стояния: чуть над землёй (высота HumanoidRootPart ~3)
+				local standPos = groundPos + Vector3.new(0, 3, 0)
+				local distToCage = (Vector3.new(standPos.X, cagePos.Y, standPos.Z) - cagePos).Magnitude
+				local distToPlayer = (standPos - playerPos).Magnitude
+
+				-- только если в радиусе промпта
+				if distToCage <= maxDist + 1.5 then
+					table.insert(candidates, {
+						pos = standPos,
+						distToCage = distToCage,
+						distToPlayer = distToPlayer,
+					})
+				end
+			end
 		end
 	end
 
-	-- Немного поднимаем, чтобы не застрять в полу
-	return bestPos + Vector3.new(0, 3, 0)
+	if #candidates == 0 then
+		-- fallback: raycast прямо у клетки
+		print("[Bucket] No good ground found, using fallback near cage.")
+		local fallbackGround = raycastGround(cagePos + Vector3.new(0, 10, 0))
+		if fallbackGround then
+			return fallbackGround + Vector3.new(0, 3, 0)
+		end
+		return cagePos + Vector3.new(0, 5, 0)
+	end
+
+	-- Сортируем: ближайшие к игроку, но не дальше maxDist от клетки
+	table.sort(candidates, function(a, b)
+		-- приоритет: в радиусе промпта + ближе к игроку
+		local scoreA = a.distToPlayer + a.distToCage * 0.3
+		local scoreB = b.distToPlayer + b.distToCage * 0.3
+		return scoreA < scoreB
+	end)
+
+	local best = candidates[1]
+	print(string.format("[Bucket] Stand pos found: distToCage=%.1f, distToPlayer=%.1f, candidates=%d",
+		best.distToCage, best.distToPlayer, #candidates))
+	return best.pos
 end
 
 local function teleportTo(position)
@@ -594,11 +645,11 @@ local function emptyBucketAtCage()
 		return false
 	end
 
-	-- Телепортируемся рядом с клеткой
-	local standPos = getStandPositionNearCage(cage)
+	-- Телепортируемся на твёрдую землю рядом с клеткой (raycast)
+	local standPos = getStandPositionNearCage(cage, prompt)
 	print("[Bucket] Teleporting to cage area:", standPos)
 	teleportTo(standPos)
-	task.wait(0.35)
+	task.wait(0.5)
 
 	-- Взаимодействуем с промптом
 	print("[Bucket] Triggering ProximityPrompt...")
