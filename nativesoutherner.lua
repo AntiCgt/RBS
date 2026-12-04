@@ -82,7 +82,7 @@ local function logButtonClicksAtPosition(pos)
 	end
 end
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
+UserInputService.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		logButtonClicksAtPosition(input.Position)
 	end
@@ -159,6 +159,29 @@ local function findHotbar()
 	return nil
 end
 
+local function findPadMain()
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	if playerGui then
+		local actionPad = playerGui:FindFirstChild("NS_ActionPad")
+		if actionPad then
+			local root = actionPad:FindFirstChild("Root")
+			if root and root:FindFirstChild("Pad_main") then
+				return root.Pad_main
+			end
+		end
+	end
+
+	local actionPadCore = CoreGui:FindFirstChild("NS_ActionPad")
+	if actionPadCore then
+		local root = actionPadCore:FindFirstChild("Root")
+		if root and root:FindFirstChild("Pad_main") then
+			return root.Pad_main
+		end
+	end
+
+	return nil
+end
+
 local function getSlotText(slotObj)
 	if slotObj:IsA("TextButton") or slotObj:IsA("TextLabel") then
 		return slotObj.Text
@@ -179,14 +202,17 @@ local function clickAtScreenCoords(x, y)
 	return false
 end
 
-local function clickGuiObject(obj)
+local function clickGuiObject(obj, yOffsetRatio, extraYOffset)
 	if not obj then return end
+	yOffsetRatio = yOffsetRatio or 0.5
+	extraYOffset = extraYOffset or 0
 
 	if obj:IsA("GuiObject") then
 		local pos = obj.AbsolutePosition
 		local size = obj.AbsoluteSize
 		local x = pos.X + size.X * 0.5
-		local y = pos.Y + size.Y * 0.5
+		local y = pos.Y + size.Y * yOffsetRatio + extraYOffset
+		print(string.format("[AutoFish] VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
 		if clickAtScreenCoords(x, y) then
 			return
 		end
@@ -255,7 +281,8 @@ local function ensureBottleRodEquipped()
 		return
 	end
 
-	clickGuiObject(bottleSlot)
+	-- Кликаем чуть ниже центра слота
+	clickGuiObject(bottleSlot, 0.72, 6)
 
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
@@ -269,32 +296,12 @@ local function ensureBottleRodEquipped()
 end
 
 local function clickOnBite()
-	local playerGui = LP:FindFirstChild("PlayerGui")
-	local containers = {}
-	if playerGui then table.insert(containers, playerGui) end
-	if CoreGui then table.insert(containers, CoreGui) end
-
-	local candidateButton = nil
-	for _, root in ipairs(containers) do
-		for _, desc in ipairs(root:GetDescendants()) do
-			if desc:IsA("GuiButton") and isObjectVisibleOnScreen(desc) then
-				if screenGui and desc:IsDescendantOf(screenGui) then
-					continue
-				end
-				if desc.AbsoluteSize.X > 10 and desc.AbsoluteSize.Y > 10 then
-					candidateButton = desc
-				end
-			end
-		end
-	end
-
-	if candidateButton then
-		print("[AutoFish] Bite -> clicking screen button:", candidateButton:GetFullName())
-		clickGuiObject(candidateButton)
+	local padMain = findPadMain()
+	if padMain then
+		print("[AutoFish] Bite -> clicking Pad_main:", padMain:GetFullName())
+		clickGuiObject(padMain, 0.5, 0)
 	else
-		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-		print("[AutoFish] Bite -> no external button found, clicking screen center")
-		clickAtScreenCoords(vp.X * 0.5, vp.Y * 0.5)
+		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
 end
 
