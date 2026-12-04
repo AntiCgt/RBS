@@ -959,6 +959,21 @@ local TABS = {
 					setAutoFish(not isAutoFishing)
 				end
 			},
+			{
+				Name = "Empty Bucket",
+				Callback = function()
+					task.spawn(function()
+						print("[Bucket] Manual empty requested.")
+						-- временно разрешаем логику, даже если авторыбалка выключена
+						local wasAuto = isAutoFishing
+						isAutoFishing = true
+						emptyBucketAtCage()
+						if not wasAuto then
+							isAutoFishing = false
+						end
+					end)
+				end
+			},
 		}
 	},
 	{
