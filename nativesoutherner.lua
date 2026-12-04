@@ -35,6 +35,18 @@ local autoFishThread = nil
 local autoFishBtnLabel = nil
 local flyBtnLabel = nil
 local screenGui = nil
+local heldMousePos = nil
+local isMouseHeld = false
+
+local function releaseHeldMouse()
+	if isMouseHeld and heldMousePos and VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(heldMousePos.X, heldMousePos.Y, 0, false, game, 1)
+		end)
+	end
+	isMouseHeld = false
+	heldMousePos = nil
+end
 
 local function setAutoFishButtonText(enabled)
 	if autoFishBtnLabel then
@@ -214,6 +226,36 @@ local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
 	return true
 end
 
+local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset)
+	if not obj or not obj:IsA("GuiObject") or not VirtualInputManager then
+		return false
+	end
+
+	releaseHeldMouse()
+
+	local pos = obj.AbsolutePosition
+	local size = obj.AbsoluteSize
+	local x = pos.X + size.X * 0.5 + math.random(-3, 3)
+	local y = pos.Y + size.Y * (yOffsetRatio or 0.5) + (extraYOffset or 0) + math.random(-3, 3)
+
+	if x <= 0 or y <= 0 then
+		return false
+	end
+
+	print(string.format("[AutoFish] Holding %s at (%.1f, %.1f)", obj.Name, x, y))
+	pcall(function()
+		VirtualInputManager:SendMouseMoveEvent(x - 6, y - 4, game)
+		task.wait(0.03)
+		VirtualInputManager:SendMouseMoveEvent(x, y, game)
+		task.wait(0.04)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+	end)
+
+	isMouseHeld = true
+	heldMousePos = Vector2.new(x, y)
+	return true
+end
+
 local function clickGuiObjectOnce(obj, yOffsetRatio, extraYOffset, humanHold)
 	if not obj then return end
 	yOffsetRatio = yOffsetRatio or 0.5
@@ -308,14 +350,14 @@ local function ensureBottleRodEquipped()
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
-local function clickOnBite()
+local function holdOnBite()
 	task.wait(0.3)
 	if not isAutoFishing then return end
 
 	local padMain = findPadMain()
 	if padMain then
-		print("[AutoFish] Bite -> human clicking Pad_main after 0.3s:", padMain:GetFullName())
-		clickGuiObjectOnce(padMain, 0.85, 16, true)
+		print("[AutoFish] Bite -> holding Pad_main after 0.3s:", padMain:GetFullName())
+		pressAndHoldGuiObject(padMain, 0.85, 16)
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
@@ -329,6 +371,7 @@ local function setAutoFish(enabled)
 	isAutoFishing = enabled
 
 	if not isAutoFishing then
+		releaseHeldMouse()
 		if autoFishThread then
 			task.cancel(autoFishThread)
 			autoFishThread = nil
@@ -405,7 +448,7 @@ local function setAutoFish(enabled)
 			return
 		end
 
-		clickOnBite()
+		holdOnBite()
 
 		isAutoFishing = false
 		autoFishThread = nil
