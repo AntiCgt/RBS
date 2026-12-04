@@ -281,8 +281,8 @@ local function ensureBottleRodEquipped()
 		return
 	end
 
-	-- Кликаем чуть ниже центра слота
-	clickGuiObject(bottleSlot, 0.72, 6)
+	-- Кликаем значительно ниже слота из-за вертикального смещения
+	clickGuiObject(bottleSlot, 1.15, 18)
 
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
@@ -299,7 +299,8 @@ local function clickOnBite()
 	local padMain = findPadMain()
 	if padMain then
 		print("[AutoFish] Bite -> clicking Pad_main:", padMain:GetFullName())
-		clickGuiObject(padMain, 0.5, 0)
+		-- Кликаем ниже центра Pad_main
+		clickGuiObject(padMain, 0.85, 16)
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
