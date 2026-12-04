@@ -697,7 +697,7 @@ local function collectFishIdsFromQuote(quoteResult)
 	local seen = {}
 
 	local function addId(val)
-		if type(val) == "string" and val ~= "" and not seen[val] then
+		if type(val) == "string" and string.sub(val, 1, 1) == "F" and not seen[val] then
 			seen[val] = true
 			table.insert(ids, val)
 		end
@@ -752,7 +752,6 @@ end
 
 local function teleportNearCounter(counter)
 	if not counter then return false end
-	local counterPos = counter:GetPivot().Position
 	local standPos = getStandPositionNearTarget(counter, { 2.5, 3.5, 4.5, 5.5 })
 	print(string.format("[SellCage] Teleporting near Col_Counter -> (%.2f, %.2f, %.2f)",
 		standPos.X, standPos.Y, standPos.Z))
@@ -878,7 +877,7 @@ local function runSellCageFlow(returnCFrame)
 	end
 
 	local ids = collectFishIdsFromQuote(quoteRes)
-	print(string.format("[SellCage] Collected %d IDs: %s", #ids, #ids > 0 and table.concat(ids, ", ") or "<none>"))
+	print(string.format("[SellCage] Collected %d 'F*' IDs: %s", #ids, #ids > 0 and table.concat(ids, ", ") or "<none>"))
 	if #ids == 0 and type(quoteRes.data) == "table" then
 		print("[SellCage] Debug quoteRes.data keys:", describeTableKeys(quoteRes.data))
 		if type(quoteRes.data.sources) == "table" then
@@ -893,7 +892,7 @@ local function runSellCageFlow(returnCFrame)
 			return false
 		end
 	else
-		warn("[SellCage] No IDs to sell from SellQuote.")
+		warn("[SellCage] No 'F*' IDs to sell from SellQuote.")
 	end
 
 	task.wait(0.4)
