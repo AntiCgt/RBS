@@ -34,12 +34,59 @@ local isAutoFishing = false
 local autoFishThread = nil
 local autoFishBtnLabel = nil
 local flyBtnLabel = nil
+local screenGui = nil
 
 local function setAutoFishButtonText(enabled)
 	if autoFishBtnLabel then
 		autoFishBtnLabel.Text = enabled and "Auto Fish: ON" or "Auto Fish: OFF"
 	end
 end
+
+-- ==========================================================
+-- BUTTON CLICK LOGGER
+-- ==========================================================
+local function isObjectVisibleOnScreen(guiObj)
+	local current = guiObj
+	while current do
+		if current:IsA("GuiObject") and not current.Visible then
+			return false
+		end
+		if current:IsA("LayerCollector") and not current.Enabled then
+			return false
+		end
+		current = current.Parent
+	end
+	return true
+end
+
+local function logButtonClicksAtPosition(pos)
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	local containers = {}
+	if playerGui then table.insert(containers, playerGui) end
+	if CoreGui then table.insert(containers, CoreGui) end
+
+	for _, root in ipairs(containers) do
+		for _, desc in ipairs(root:GetDescendants()) do
+			if desc:IsA("GuiButton") and isObjectVisibleOnScreen(desc) then
+				if screenGui and desc:IsDescendantOf(screenGui) then
+					continue
+				end
+				local absPos = desc.AbsolutePosition
+				local absSize = desc.AbsoluteSize
+				if pos.X >= absPos.X and pos.X <= absPos.X + absSize.X
+					and pos.Y >= absPos.Y and pos.Y <= absPos.Y + absSize.Y then
+					print("[ButtonClick] FullName:", desc:GetFullName())
+				end
+			end
+		end
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		logButtonClicksAtPosition(input.Position)
+	end
+end)
 
 -- ==========================================================
 -- FUNCTIONS
@@ -120,6 +167,18 @@ local function getSlotText(slotObj)
 	return lbl and lbl.Text or nil
 end
 
+local function clickAtScreenCoords(x, y)
+	if VirtualInputManager and x > 0 and y > 0 then
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+			task.wait(0.05)
+			VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+		end)
+		return true
+	end
+	return false
+end
+
 local function clickGuiObject(obj)
 	if not obj then return end
 
@@ -128,14 +187,7 @@ local function clickGuiObject(obj)
 		local size = obj.AbsoluteSize
 		local x = pos.X + size.X * 0.5
 		local y = pos.Y + size.Y * 0.5
-		print(string.format("[AutoFish] VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
-
-		if VirtualInputManager and x > 0 and y > 0 then
-			pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-				task.wait(0.05)
-				VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
-			end)
+		if clickAtScreenCoords(x, y) then
 			return
 		end
 	end
@@ -157,14 +209,22 @@ local function clickGuiObject(obj)
 	end
 end
 
+local function findBottleRodIn(container)
+	if not container then return nil end
+	for _, desc in ipairs(container:GetDescendants()) do
+		if string.lower(desc.Name) == "bottle rod" then
+			return desc
+		end
+	end
+	return nil
+end
+
 local function isBottleRodEquipped()
-	local char = LP.Character
-	return char ~= nil and char:FindFirstChild("Bottle Rod", true) ~= nil
+	return findBottleRodIn(LP.Character) ~= nil
 end
 
 local function isBottleRodInBackpack()
-	local backpack = LP:FindFirstChild("Backpack")
-	return backpack ~= nil and backpack:FindFirstChild("Bottle Rod", true) ~= nil
+	return findBottleRodIn(LP:FindFirstChild("Backpack")) ~= nil
 end
 
 local function ensureBottleRodEquipped()
@@ -172,7 +232,6 @@ local function ensureBottleRodEquipped()
 	local inBackpack = isBottleRodInBackpack()
 	print("[AutoFish] Start check -> equipped:", equipped, "inBackpack:", inBackpack)
 
-	-- Если Bottle Rod уже у персонажа или не лежит в Backpack — ничего не кликаем
 	if equipped or not inBackpack then
 		return
 	end
@@ -209,6 +268,36 @@ local function ensureBottleRodEquipped()
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
+local function clickOnBite()
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	local containers = {}
+	if playerGui then table.insert(containers, playerGui) end
+	if CoreGui then table.insert(containers, CoreGui) end
+
+	local candidateButton = nil
+	for _, root in ipairs(containers) do
+		for _, desc in ipairs(root:GetDescendants()) do
+			if desc:IsA("GuiButton") and isObjectVisibleOnScreen(desc) then
+				if screenGui and desc:IsDescendantOf(screenGui) then
+					continue
+				end
+				if desc.AbsoluteSize.X > 10 and desc.AbsoluteSize.Y > 10 then
+					candidateButton = desc
+				end
+			end
+		end
+	end
+
+	if candidateButton then
+		print("[AutoFish] Bite -> clicking screen button:", candidateButton:GetFullName())
+		clickGuiObject(candidateButton)
+	else
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+		print("[AutoFish] Bite -> no external button found, clicking screen center")
+		clickAtScreenCoords(vp.X * 0.5, vp.Y * 0.5)
+	end
+end
+
 local function setAutoFish(enabled)
 	isAutoFishing = enabled
 
@@ -227,7 +316,6 @@ local function setAutoFish(enabled)
 	local fishCharge = remotes:WaitForChild("FishCharge")
 	local castLine = remotes:WaitForChild("CastLine")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
-	local hookFish = remotes:WaitForChild("HookFish")
 	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
@@ -238,12 +326,10 @@ local function setAutoFish(enabled)
 			return
 		end
 
-		local biteData = nil
 		local biteReceived = false
 		local conn
-		conn = fishingEvent.OnClientEvent:Connect(function(eventType, payload)
+		conn = fishingEvent.OnClientEvent:Connect(function(eventType)
 			if eventType == "Bite" then
-				biteData = payload
 				biteReceived = true
 				if conn then
 					conn:Disconnect()
@@ -292,14 +378,8 @@ local function setAutoFish(enabled)
 			return
 		end
 
-		local castId = (typeof(biteData) == "table" and biteData.castId) or 2407
-		print("[AutoFish] Bite received, castId:", castId, "-> Invoking HookFish")
+		clickOnBite()
 
-		pcall(function()
-			hookFish:InvokeServer(castId)
-		end)
-
-		-- MinigameResult намеренно не вызываем сразу; дальше будет логика мини-игры
 		isAutoFishing = false
 		autoFishThread = nil
 		setAutoFishButtonText(false)
@@ -350,7 +430,7 @@ if not pcall(function() local f = Instance.new("Folder"); f.Parent = parentGui; 
 	parentGui = LP:WaitForChild("PlayerGui")
 end
 
-local screenGui = Instance.new("ScreenGui")
+screenGui = Instance.new("ScreenGui")
 screenGui.Name = "LaconicMenu"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
