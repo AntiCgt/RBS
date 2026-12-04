@@ -796,37 +796,41 @@ end
 
 local function invokeSellAllWithRetry(fishFlow, counter, ids, maxAttempts)
 	maxAttempts = maxAttempts or 6
+	local sellActionName = "SellAll"
 	for attempt = 1, maxAttempts do
 		if counter then
 			teleportNearCounter(counter)
 			task.wait(0.35)
 		end
-		print(string.format("[SellCage] Invoking FishFlow('SellALL', %d IDs, {}) (attempt %d/%d)...", #ids, attempt, maxAttempts))
+		print(string.format("[SellCage] Invoking FishFlow('%s', %d IDs, {}) (attempt %d/%d)...", sellActionName, #ids, attempt, maxAttempts))
 		local okSell, sellRes = pcall(function()
-			return fishFlow:InvokeServer("SellALL", ids, {})
+			return fishFlow:InvokeServer(sellActionName, ids, {})
 		end)
 
 		local errKey = okSell and getErrorKey(sellRes) or nil
 		if not okSell then
-			warn("[SellCage] SellALL pcall error:", tostring(sellRes))
+			warn("[SellCage] SellAll pcall error:", tostring(sellRes))
 			task.wait(1.5)
 		elseif errKey == "TOO_FAR" then
-			warn("[SellCage] SellALL returned TOO_FAR -> staying at Col_Counter and retrying...")
+			warn("[SellCage] SellAll returned TOO_FAR -> staying at Col_Counter and retrying...")
 			if counter then
 				teleportTo(counter:GetPivot().Position + Vector3.new(0, 2, 2))
 			end
 			task.wait(1.0)
 		elseif errKey == "TOO_FAST" then
 			local waitSec = 1.5 + (attempt - 1) * 0.4
-			warn(string.format("[SellCage] SellALL returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
+			warn(string.format("[SellCage] SellAll returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
 			task.wait(waitSec)
+		elseif errKey then
+			warn(string.format("[SellCage] SellAll returned error key '%s' -> keys: %s", tostring(errKey), describeTableKeys(sellRes)))
+			task.wait(1.0)
 		else
-			print("[SellCage] SellALL result -> ok:", okSell, "res:", describeTableKeys(sellRes))
+			print("[SellCage] SellAll result -> ok:", okSell, "res:", describeTableKeys(sellRes))
 			return true, sellRes
 		end
 	end
 
-	warn("[SellCage] SellALL did not succeed after retries.")
+	warn("[SellCage] SellAll did not succeed after retries.")
 	return false, nil
 end
 
@@ -888,7 +892,7 @@ local function runSellCageFlow(returnCFrame)
 	if #ids > 0 then
 		local soldOk = invokeSellAllWithRetry(fishFlow, counter, ids, 6)
 		if not soldOk then
-			warn("[SellCage] SellALL failed — staying at counter, not teleporting back yet.")
+			warn("[SellCage] SellAll failed — staying at counter, not teleporting back yet.")
 			return false
 		end
 	else
