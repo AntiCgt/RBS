@@ -195,15 +195,15 @@ local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
 		return false
 	end
 
-	holdMin = holdMin or 0.08
-	holdMax = holdMax or 0.16
+	holdMin = holdMin or 0.09
+	holdMax = holdMax or 0.17
 
-	local jitterX = x + math.random(-4, 4)
-	local jitterY = y + math.random(-4, 4)
+	local jitterX = x + math.random(-3, 3)
+	local jitterY = y + math.random(-3, 3)
 	local holdTime = holdMin + math.random() * (holdMax - holdMin)
 
 	pcall(function()
-		VirtualInputManager:SendMouseMoveEvent(jitterX - 8, jitterY - 6, game)
+		VirtualInputManager:SendMouseMoveEvent(jitterX - 6, jitterY - 4, game)
 		task.wait(0.03)
 		VirtualInputManager:SendMouseMoveEvent(jitterX, jitterY, game)
 		task.wait(0.04)
@@ -214,7 +214,7 @@ local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
 	return true
 end
 
-local function clickGuiObject(obj, yOffsetRatio, extraYOffset, humanHold)
+local function clickGuiObjectOnce(obj, yOffsetRatio, extraYOffset, humanHold)
 	if not obj then return end
 	yOffsetRatio = yOffsetRatio or 0.5
 	extraYOffset = extraYOffset or 0
@@ -224,22 +224,12 @@ local function clickGuiObject(obj, yOffsetRatio, extraYOffset, humanHold)
 		local size = obj.AbsoluteSize
 		local x = pos.X + size.X * 0.5
 		local y = pos.Y + size.Y * yOffsetRatio + extraYOffset
-		print(string.format("[AutoFish] VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
+		print(string.format("[AutoFish] Single VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
 
-		local minHold = humanHold and 0.12 or 0.06
-		local maxHold = humanHold and 0.22 or 0.11
+		local minHold = humanHold and 0.13 or 0.07
+		local maxHold = humanHold and 0.23 or 0.12
 		if humanClickAtScreenCoords(x, y, minHold, maxHold) then
 			return
-		end
-	end
-
-	if firesignal then
-		for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
-			if obj[sigName] then
-				pcall(function()
-					firesignal(obj[sigName])
-				end)
-			end
 		end
 	end
 
@@ -247,6 +237,15 @@ local function clickGuiObject(obj, yOffsetRatio, extraYOffset, humanHold)
 		pcall(function()
 			obj:Activate()
 		end)
+	elseif firesignal then
+		for _, sigName in ipairs({ "MouseButton1Click", "Activated" }) do
+			if obj[sigName] then
+				pcall(function()
+					firesignal(obj[sigName])
+				end)
+				break
+			end
+		end
 	end
 end
 
@@ -296,7 +295,7 @@ local function ensureBottleRodEquipped()
 		return
 	end
 
-	clickGuiObject(bottleSlot, 1.15, 18, false)
+	clickGuiObjectOnce(bottleSlot, 1.15, 18, false)
 
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
@@ -316,13 +315,17 @@ local function clickOnBite()
 	local padMain = findPadMain()
 	if padMain then
 		print("[AutoFish] Bite -> human clicking Pad_main after 0.3s:", padMain:GetFullName())
-		clickGuiObject(padMain, 0.85, 16, true)
+		clickGuiObjectOnce(padMain, 0.85, 16, true)
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
 end
 
 local function setAutoFish(enabled)
+	if enabled and autoFishThread then
+		return
+	end
+
 	isAutoFishing = enabled
 
 	if not isAutoFishing then
@@ -353,7 +356,7 @@ local function setAutoFish(enabled)
 		local biteReceived = false
 		local conn
 		conn = fishingEvent.OnClientEvent:Connect(function(eventType)
-			if eventType == "Bite" then
+			if eventType == "Bite" and not biteReceived then
 				biteReceived = true
 				if conn then
 					conn:Disconnect()
