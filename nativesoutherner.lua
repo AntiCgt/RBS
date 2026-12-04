@@ -4,6 +4,7 @@ local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LP = Players.LocalPlayer
 
@@ -121,6 +122,24 @@ end
 
 local function clickGuiObject(obj)
 	if not obj then return end
+
+	if obj:IsA("GuiObject") then
+		local pos = obj.AbsolutePosition
+		local size = obj.AbsoluteSize
+		local x = pos.X + size.X * 0.5
+		local y = pos.Y + size.Y * 0.5
+		print(string.format("[AutoFish] VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
+
+		if VirtualInputManager and x > 0 and y > 0 then
+			pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+				task.wait(0.05)
+				VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+			end)
+			return
+		end
+	end
+
 	if firesignal then
 		for _, sigName in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
 			if obj[sigName] then
@@ -130,6 +149,7 @@ local function clickGuiObject(obj)
 			end
 		end
 	end
+
 	if obj:IsA("GuiButton") then
 		pcall(function()
 			obj:Activate()
@@ -148,8 +168,12 @@ local function isBottleRodInBackpack()
 end
 
 local function ensureBottleRodEquipped()
+	local equipped = isBottleRodEquipped()
+	local inBackpack = isBottleRodInBackpack()
+	print("[AutoFish] Start check -> equipped:", equipped, "inBackpack:", inBackpack)
+
 	-- Если Bottle Rod уже у персонажа или не лежит в Backpack — ничего не кликаем
-	if isBottleRodEquipped() or not isBottleRodInBackpack() then
+	if equipped or not inBackpack then
 		return
 	end
 
@@ -181,6 +205,8 @@ local function ensureBottleRodEquipped()
 		end
 		task.wait(0.05)
 	end
+
+	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
 local function setAutoFish(enabled)
@@ -202,7 +228,6 @@ local function setAutoFish(enabled)
 	local castLine = remotes:WaitForChild("CastLine")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
 	local hookFish = remotes:WaitForChild("HookFish")
-	local minigameResult = remotes:WaitForChild("MinigameResult")
 	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
@@ -227,6 +252,7 @@ local function setAutoFish(enabled)
 			end
 		end)
 
+		print("[AutoFish] Firing FishCharge(true)")
 		pcall(function()
 			fishCharge:FireServer(true)
 		end)
@@ -238,6 +264,7 @@ local function setAutoFish(enabled)
 			return
 		end
 
+		print("[AutoFish] Invoking CastLine")
 		pcall(function()
 			castLine:InvokeServer(1, castDirection)
 		end)
@@ -249,6 +276,7 @@ local function setAutoFish(enabled)
 			return
 		end
 
+		print("[AutoFish] Waiting for Bite...")
 		while isAutoFishing and not biteReceived do
 			task.wait(0.05)
 		end
@@ -265,22 +293,13 @@ local function setAutoFish(enabled)
 		end
 
 		local castId = (typeof(biteData) == "table" and biteData.castId) or 2407
+		print("[AutoFish] Bite received, castId:", castId, "-> Invoking HookFish")
 
 		pcall(function()
 			hookFish:InvokeServer(castId)
 		end)
 
-		if not isAutoFishing then
-			autoFishThread = nil
-			setAutoFishButtonText(false)
-			return
-		end
-
-		pcall(function()
-			minigameResult:InvokeServer(castId, true, 30, 71)
-		end)
-
-		-- Выполняется один раз; повторный цикл временно отключён
+		-- MinigameResult намеренно не вызываем сразу; дальше будет логика мини-игры
 		isAutoFishing = false
 		autoFishThread = nil
 		setAutoFishButtonText(false)
