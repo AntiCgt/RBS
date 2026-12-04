@@ -226,7 +226,7 @@ local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
 	return true
 end
 
-local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset)
+local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset, duration)
 	if not obj or not obj:IsA("GuiObject") or not VirtualInputManager then
 		return false
 	end
@@ -242,7 +242,7 @@ local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset)
 		return false
 	end
 
-	print(string.format("[AutoFish] Holding %s at (%.1f, %.1f)", obj.Name, x, y))
+	print(string.format("[AutoFish] Holding %s at (%.1f, %.1f), duration=%s", obj.Name, x, y, tostring(duration or "until release")))
 	pcall(function()
 		VirtualInputManager:SendMouseMoveEvent(x - 6, y - 4, game)
 		task.wait(0.03)
@@ -253,6 +253,17 @@ local function pressAndHoldGuiObject(obj, yOffsetRatio, extraYOffset)
 
 	isMouseHeld = true
 	heldMousePos = Vector2.new(x, y)
+
+	if duration then
+		local elapsed = 0
+		while isAutoFishing and elapsed < duration do
+			local step = math.min(0.05, duration - elapsed)
+			task.wait(step)
+			elapsed += step
+		end
+		releaseHeldMouse()
+	end
+
 	return true
 end
 
@@ -350,6 +361,16 @@ local function ensureBottleRodEquipped()
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
+local function holdCastButton(duration)
+	local padMain = findPadMain()
+	if padMain then
+		print("[AutoFish] Casting -> holding Pad_main for", duration, "s:", padMain:GetFullName())
+		pressAndHoldGuiObject(padMain, 0.85, 16, duration)
+	else
+		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
+	end
+end
+
 local function holdOnBite()
 	task.wait(0.3)
 	if not isAutoFishing then return end
@@ -357,7 +378,7 @@ local function holdOnBite()
 	local padMain = findPadMain()
 	if padMain then
 		print("[AutoFish] Bite -> holding Pad_main after 0.3s:", padMain:GetFullName())
-		pressAndHoldGuiObject(padMain, 0.85, 16)
+		pressAndHoldGuiObject(padMain, 0.85, 16, nil)
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
@@ -383,10 +404,7 @@ local function setAutoFish(enabled)
 	setAutoFishButtonText(true)
 
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
-	local fishCharge = remotes:WaitForChild("FishCharge")
-	local castLine = remotes:WaitForChild("CastLine")
 	local fishingEvent = remotes:WaitForChild("FishingEvent")
-	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
 		ensureBottleRodEquipped()
@@ -408,25 +426,11 @@ local function setAutoFish(enabled)
 			end
 		end)
 
-		print("[AutoFish] Firing FishCharge(true)")
-		pcall(function()
-			fishCharge:FireServer(true)
-		end)
+		holdCastButton(2)
 
 		if not isAutoFishing then
 			if conn then conn:Disconnect() end
-			autoFishThread = nil
-			setAutoFishButtonText(false)
-			return
-		end
-
-		print("[AutoFish] Invoking CastLine")
-		pcall(function()
-			castLine:InvokeServer(1, castDirection)
-		end)
-
-		if not isAutoFishing then
-			if conn then conn:Disconnect() end
+			releaseHeldMouse()
 			autoFishThread = nil
 			setAutoFishButtonText(false)
 			return
@@ -443,6 +447,7 @@ local function setAutoFish(enabled)
 		end
 
 		if not isAutoFishing then
+			releaseHeldMouse()
 			autoFishThread = nil
 			setAutoFishButtonText(false)
 			return
