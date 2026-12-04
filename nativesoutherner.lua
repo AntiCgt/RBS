@@ -101,7 +101,6 @@ local function setAutoFish(enabled)
 
 	autoFishThread = task.spawn(function()
 		while isAutoFishing do
-			-- Подключаемся к событию поклёвки заранее, чтобы не пропустить "Bite"
 			local biteData = nil
 			local biteReceived = false
 			local conn
@@ -116,7 +115,6 @@ local function setAutoFish(enabled)
 				end
 			end)
 
-			-- 1. Зарядка и заброс лески
 			pcall(function()
 				fishCharge:FireServer(true)
 			end)
@@ -135,7 +133,6 @@ local function setAutoFish(enabled)
 				break
 			end
 
-			-- 2. Ждем сигнал "Bite" от сервера
 			while isAutoFishing and not biteReceived do
 				task.wait(0.05)
 			end
@@ -149,19 +146,16 @@ local function setAutoFish(enabled)
 
 			local castId = (typeof(biteData) == "table" and biteData.castId) or 2407
 
-			-- 3. Подсекаем рыбу
 			pcall(function()
 				hookFish:InvokeServer(castId)
 			end)
 
 			if not isAutoFishing then break end
 
-			-- 4. Отправляем результат мини-игры
 			pcall(function()
 				minigameResult:InvokeServer(castId, true, 30, 71)
 			end)
 
-			-- Небольшая пауза перед следующим циклом
 			task.wait(0.35)
 		end
 	end)
@@ -259,7 +253,7 @@ topFix.Size = UDim2.new(1, 0, 0, 12)
 topFix.Position = UDim2.new(0, 0, 1, -12)
 topFix.BackgroundColor3 = CONFIG.PanelColor
 topFix.BorderSizePixel = 0
-topBar.Parent = topBar
+topFix.Parent = topBar
 
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -100, 1, 0)
