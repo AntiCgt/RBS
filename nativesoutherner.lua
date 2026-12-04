@@ -319,41 +319,101 @@ end
 -- ==========================================================
 -- BUCKET LOGIC
 -- ==========================================================
+local function getAnyText(obj)
+	if not obj then return nil end
+	-- ContentText (кастомный UI)
+	local ok, ct = pcall(function() return obj.ContentText end)
+	if ok and type(ct) == "string" and ct ~= "" then
+		return ct
+	end
+	-- обычный Text
+	local ok2, t = pcall(function() return obj.Text end)
+	if ok2 and type(t) == "string" and t ~= "" then
+		return t
+	end
+	return nil
+end
+
 local function findBucketSlot()
 	local hotbar = findHotbar()
-	if not hotbar then return nil end
+	if not hotbar then
+		print("[Bucket] Hotbar not found at all.")
+		return nil
+	end
+
+	print("[Bucket] Scanning Hotbar children...")
+	-- 1) Прямые дети (как у Bottle)
 	for _, child in ipairs(hotbar:GetChildren()) do
-		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bucket" then
+		local txt = getSlotText(child) or getAnyText(child)
+		print(string.format("  [Slot scan] %s | text='%s'", child.Name, tostring(txt)))
+		if txt and string.lower(txt) == "bucket" then
+			print("[Bucket] Found via direct child:", child:GetFullName())
 			return child
 		end
 	end
+
+	-- 2) Глубокий поиск по всем потомкам Hotbar
+	for _, desc in ipairs(hotbar:GetDescendants()) do
+		local txt = getAnyText(desc)
+		if txt and string.lower(txt) == "bucket" then
+			-- поднимаемся вверх до слота (объект с именем SlotN или родитель слота)
+			local slot = desc
+			while slot and slot ~= hotbar do
+				if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
+					print("[Bucket] Found via deep search, slot:", slot:GetFullName())
+					return slot
+				end
+				slot = slot.Parent
+			end
+			-- если не нашли Slot* — возвращаем сам объект с текстом
+			print("[Bucket] Found text object (no Slot parent):", desc:GetFullName())
+			return desc
+		end
+	end
+
+	print("[Bucket] Slot with text 'Bucket' not found after full scan.")
 	return nil
 end
 
 local function getBucketCount()
 	local slot = findBucketSlot()
 	if not slot then
-		print("[Bucket] Slot with text 'Bucket' not found.")
 		return nil, nil
 	end
 
+	-- Ищем Count внутри слота
 	local countLabel = slot:FindFirstChild("Count", true)
 	if not countLabel then
-		-- fallback: search any TextLabel that looks like X/Y
 		for _, desc in ipairs(slot:GetDescendants()) do
-			if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and string.match(desc.Text or "", "^%d+/%d+$") then
+			local txt = getAnyText(desc)
+			if txt and string.match(txt, "^%d+%s*/%s*%d+$") then
 				countLabel = desc
 				break
 			end
 		end
 	end
 
+	-- Если Count не внутри слота — ищем рядом / в hotbar
 	if not countLabel then
-		print("[Bucket] Count label not found inside Bucket slot.")
+		local hotbar = findHotbar()
+		if hotbar then
+			for _, desc in ipairs(hotbar:GetDescendants()) do
+				local txt = getAnyText(desc)
+				if txt and string.match(txt, "^%d+%s*/%s*%d+$") then
+					-- проверяем, что это рядом с Bucket
+					countLabel = desc
+					break
+				end
+			end
+		end
+	end
+
+	if not countLabel then
+		print("[Bucket] Count label not found.")
 		return nil, nil
 	end
 
-	local text = countLabel.Text or ""
+	local text = getAnyText(countLabel) or ""
 	local current, max = string.match(text, "^(%d+)%s*/%s*(%d+)$")
 	if current and max then
 		current, max = tonumber(current), tonumber(max)
