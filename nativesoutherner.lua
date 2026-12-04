@@ -137,90 +137,50 @@ local function clickGuiObject(obj)
 	end
 end
 
-local function findBottleRod()
-	local backpack = LP:FindFirstChild("Backpack")
-	if backpack then
-		local rodInBackpack = backpack:FindFirstChild("Bottle Rod", true)
-		if rodInBackpack then
-			return rodInBackpack
-		end
-	end
-
+local function isBottleRodEquipped()
 	local char = LP.Character
-	if char then
-		local rodInChar = char:FindFirstChild("Bottle Rod", true)
-		if rodInChar then
-			return rodInChar
-		end
-	end
-
-	return nil
+	return char ~= nil and char:FindFirstChild("Bottle Rod", true) ~= nil
 end
 
-local function debugHotbar()
-	local hotbar = findHotbar()
-	print("[Debug] Hotbar:", hotbar)
-	if not hotbar then return end
-
-	for _, child in ipairs(hotbar:GetChildren()) do
-		if string.match(child.Name, "^Slot%d+$") then
-			print("[Debug] Slot:", child.Name, child.ClassName, "Text:", getSlotText(child))
-			for _, desc in ipairs(child:GetDescendants()) do
-				if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-					print("   ->", desc.Name, desc.ClassName, "Text:", desc.Text)
-				end
-			end
-		end
-	end
-end
-
-local function equipBottleRodIfInBackpack()
-	debugHotbar()
-
+local function isBottleRodInBackpack()
 	local backpack = LP:FindFirstChild("Backpack")
-	local bottleRod = findBottleRod()
-	print("[AutoFish] BottleRod:", bottleRod, "Parent:", bottleRod and bottleRod.Parent)
+	return backpack ~= nil and backpack:FindFirstChild("Bottle Rod", true) ~= nil
+end
 
-	-- Если Bottle Rod уже не в Backpack (например, уже в Character / у игрока) — сразу начинаем рыбалку
-	if not bottleRod or not backpack or bottleRod.Parent ~= backpack then
-		return true
+local function ensureBottleRodEquipped()
+	-- Если Bottle Rod уже у персонажа или не лежит в Backpack — ничего не кликаем
+	if isBottleRodEquipped() or not isBottleRodInBackpack() then
+		return
 	end
 
 	local hotbar = findHotbar()
 	if not hotbar then
 		warn("[AutoFish] Hotbar (NS_UI -> Root -> Hotbar) not found.")
-		return true
+		return
 	end
 
-	local clicked = false
+	local bottleSlot = nil
 	for _, child in ipairs(hotbar:GetChildren()) do
-		if string.match(child.Name, "^Slot%d+$") then
-			local txt = getSlotText(child)
-			if txt == "Bottle" then
-				print("[AutoFish] Clicking slot:", child.Name)
-				clickGuiObject(child)
-				clicked = true
-				break
-			end
+		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bottle" then
+			bottleSlot = child
+			break
 		end
 	end
 
-	if not clicked then
+	if not bottleSlot then
 		warn("[AutoFish] Slot with text 'Bottle' not found.")
-		return true
+		return
 	end
 
-	-- Ждём, пока Bottle Rod перестанет лежать в Backpack (перейдёт к персонажу/игроку)
+	clickGuiObject(bottleSlot)
+
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
-		local currentBackpack = LP:FindFirstChild("Backpack")
-		if not bottleRod.Parent or not currentBackpack or bottleRod.Parent ~= currentBackpack then
+		if isBottleRodEquipped() or not isBottleRodInBackpack() then
 			break
 		end
 		task.wait(0.05)
 	end
-
-	return true
 end
 
 local function setAutoFish(enabled)
@@ -246,9 +206,8 @@ local function setAutoFish(enabled)
 	local castDirection = Vector3.new(-0.98887503147125, 0, 0.14874874055386)
 
 	autoFishThread = task.spawn(function()
-		local ready = equipBottleRodIfInBackpack()
-		if not ready or not isAutoFishing then
-			isAutoFishing = false
+		ensureBottleRodEquipped()
+		if not isAutoFishing then
 			autoFishThread = nil
 			setAutoFishButtonText(false)
 			return
