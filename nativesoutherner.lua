@@ -190,19 +190,31 @@ local function getSlotText(slotObj)
 	return lbl and lbl.Text or nil
 end
 
-local function clickAtScreenCoords(x, y)
-	if VirtualInputManager and x > 0 and y > 0 then
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-			task.wait(0.05)
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
-		end)
-		return true
+local function humanClickAtScreenCoords(x, y, holdMin, holdMax)
+	if not VirtualInputManager or x <= 0 or y <= 0 then
+		return false
 	end
-	return false
+
+	holdMin = holdMin or 0.08
+	holdMax = holdMax or 0.16
+
+	local jitterX = x + math.random(-4, 4)
+	local jitterY = y + math.random(-4, 4)
+	local holdTime = holdMin + math.random() * (holdMax - holdMin)
+
+	pcall(function()
+		VirtualInputManager:SendMouseMoveEvent(jitterX - 8, jitterY - 6, game)
+		task.wait(0.03)
+		VirtualInputManager:SendMouseMoveEvent(jitterX, jitterY, game)
+		task.wait(0.04)
+		VirtualInputManager:SendMouseButtonEvent(jitterX, jitterY, 0, true, game, 1)
+		task.wait(holdTime)
+		VirtualInputManager:SendMouseButtonEvent(jitterX, jitterY, 0, false, game, 1)
+	end)
+	return true
 end
 
-local function clickGuiObject(obj, yOffsetRatio, extraYOffset)
+local function clickGuiObject(obj, yOffsetRatio, extraYOffset, humanHold)
 	if not obj then return end
 	yOffsetRatio = yOffsetRatio or 0.5
 	extraYOffset = extraYOffset or 0
@@ -213,7 +225,10 @@ local function clickGuiObject(obj, yOffsetRatio, extraYOffset)
 		local x = pos.X + size.X * 0.5
 		local y = pos.Y + size.Y * yOffsetRatio + extraYOffset
 		print(string.format("[AutoFish] VIM click on %s at (%.1f, %.1f), size=(%.1f, %.1f)", obj.Name, x, y, size.X, size.Y))
-		if clickAtScreenCoords(x, y) then
+
+		local minHold = humanHold and 0.12 or 0.06
+		local maxHold = humanHold and 0.22 or 0.11
+		if humanClickAtScreenCoords(x, y, minHold, maxHold) then
 			return
 		end
 	end
@@ -281,8 +296,7 @@ local function ensureBottleRodEquipped()
 		return
 	end
 
-	-- Кликаем значительно ниже слота из-за вертикального смещения
-	clickGuiObject(bottleSlot, 1.15, 18)
+	clickGuiObject(bottleSlot, 1.15, 18, false)
 
 	local deadline = os.clock() + 1.5
 	while isAutoFishing and os.clock() < deadline do
@@ -296,11 +310,13 @@ local function ensureBottleRodEquipped()
 end
 
 local function clickOnBite()
+	task.wait(0.3)
+	if not isAutoFishing then return end
+
 	local padMain = findPadMain()
 	if padMain then
-		print("[AutoFish] Bite -> clicking Pad_main:", padMain:GetFullName())
-		-- Кликаем ниже центра Pad_main
-		clickGuiObject(padMain, 0.85, 16)
+		print("[AutoFish] Bite -> human clicking Pad_main after 0.3s:", padMain:GetFullName())
+		clickGuiObject(padMain, 0.85, 16, true)
 	else
 		warn("[AutoFish] NS_ActionPad -> Root -> Pad_main not found.")
 	end
