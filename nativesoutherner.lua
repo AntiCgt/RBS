@@ -297,6 +297,227 @@ local function ensureBottleRodEquipped()
 	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
 end
 
+-- ==========================================================
+-- BUCKET LOGIC
+-- ==========================================================
+local function findBucketSlot()
+	local hotbar = findHotbar()
+	if not hotbar then return nil end
+	for _, child in ipairs(hotbar:GetChildren()) do
+		if string.match(child.Name, "^Slot%d+$") and getSlotText(child) == "Bucket" then
+			return child
+		end
+	end
+	return nil
+end
+
+local function getBucketCount()
+	local slot = findBucketSlot()
+	if not slot then
+		print("[Bucket] Slot with text 'Bucket' not found.")
+		return nil, nil
+	end
+
+	local countLabel = slot:FindFirstChild("Count", true)
+	if not countLabel then
+		-- fallback: search any TextLabel that looks like X/Y
+		for _, desc in ipairs(slot:GetDescendants()) do
+			if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and string.match(desc.Text or "", "^%d+/%d+$") then
+				countLabel = desc
+				break
+			end
+		end
+	end
+
+	if not countLabel then
+		print("[Bucket] Count label not found inside Bucket slot.")
+		return nil, nil
+	end
+
+	local text = countLabel.Text or ""
+	local current, max = string.match(text, "^(%d+)%s*/%s*(%d+)$")
+	if current and max then
+		current, max = tonumber(current), tonumber(max)
+		print(string.format("[Bucket] Count: %d/%d", current, max))
+		return current, max
+	end
+
+	print("[Bucket] Failed to parse Count text:", text)
+	return nil, nil
+end
+
+local function isBucketFull()
+	local current, max = getBucketCount()
+	if current and max and max > 0 then
+		return current >= max
+	end
+	return false
+end
+
+local function equipBucket()
+	local slot = findBucketSlot()
+	if not slot then
+		warn("[Bucket] Cannot equip — Bucket slot not found.")
+		return false
+	end
+	print("[Bucket] Equipping Bucket...")
+	clickGuiObjectOnce(slot, 1.15, 18, false)
+	task.wait(0.4)
+	return true
+end
+
+local function getCagePrompt()
+	local myCage = workspace:FindFirstChild("MyCagePrompts")
+	if not myCage then return nil, nil end
+	local cage = myCage:FindFirstChild("CagePrompt_1")
+	if not cage then return nil, nil end
+	local prompt = cage:FindFirstChildWhichIsA("ProximityPrompt", true)
+	return cage, prompt
+end
+
+local function getStandPositionNearCage(cage)
+	-- Ищем удобную точку рядом с клеткой
+	local pivot = cage:GetPivot()
+	local pos = pivot.Position
+
+	-- Пробуем несколько оффсетов и выбираем ближайший к земле / игроку
+	local offsets = {
+		Vector3.new(3, 0, 0),
+		Vector3.new(-3, 0, 0),
+		Vector3.new(0, 0, 3),
+		Vector3.new(0, 0, -3),
+		Vector3.new(2.5, 0, 2.5),
+		Vector3.new(-2.5, 0, -2.5),
+	}
+
+	local bestPos = pos + Vector3.new(3, 0, 0)
+	local bestDist = math.huge
+	local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+	local playerPos = hrp and hrp.Position or pos
+
+	for _, off in ipairs(offsets) do
+		local candidate = pos + off
+		local dist = (candidate - playerPos).Magnitude
+		if dist < bestDist then
+			bestDist = dist
+			bestPos = candidate
+		end
+	end
+
+	-- Немного поднимаем, чтобы не застрять в полу
+	return bestPos + Vector3.new(0, 3, 0)
+end
+
+local function teleportTo(position)
+	local char = LP.Character
+	if not char then return false end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false end
+
+	-- Сохраняем ориентацию
+	local look = hrp.CFrame.LookVector
+	hrp.CFrame = CFrame.new(position, position + look)
+	return true
+end
+
+local function triggerProximityPrompt(prompt)
+	if not prompt then return false end
+
+	-- Предпочитаем fireproximityprompt (есть почти во всех эксплойтах)
+	if fireproximityprompt then
+		print("[Bucket] Using fireproximityprompt")
+		pcall(function()
+			fireproximityprompt(prompt)
+		end)
+		return true
+	end
+
+	-- Fallback: симулируем нажатие E
+	print("[Bucket] fireproximityprompt not found, simulating E key")
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+		task.wait(0.15)
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+	end)
+	return true
+end
+
+local function emptyBucketAtCage()
+	local char = LP.Character
+	if not char then return false end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false end
+
+	-- Запоминаем позицию рыбалки
+	local originalCFrame = hrp.CFrame
+	print("[Bucket] Saved fishing position.")
+
+	-- Экипируем ведро
+	if not equipBucket() then
+		return false
+	end
+
+	local cage, prompt = getCagePrompt()
+	if not cage or not prompt then
+		warn("[Bucket] CagePrompt_1 or ProximityPrompt not found in Workspace.MyCagePrompts")
+		-- Возвращаемся обратно даже при ошибке
+		teleportTo(originalCFrame.Position)
+		return false
+	end
+
+	-- Телепортируемся рядом с клеткой
+	local standPos = getStandPositionNearCage(cage)
+	print("[Bucket] Teleporting to cage area:", standPos)
+	teleportTo(standPos)
+	task.wait(0.35)
+
+	-- Взаимодействуем с промптом
+	print("[Bucket] Triggering ProximityPrompt...")
+	triggerProximityPrompt(prompt)
+
+	-- Ждём, пока ведро опустеет (или таймаут)
+	local emptyDeadline = os.clock() + 4
+	while isAutoFishing and os.clock() < emptyDeadline do
+		local cur, max = getBucketCount()
+		if cur and cur == 0 then
+			print("[Bucket] Bucket emptied successfully.")
+			break
+		end
+		-- Иногда нужно ещё раз нажать
+		if os.clock() - (emptyDeadline - 4) > 1.2 then
+			triggerProximityPrompt(prompt)
+		end
+		task.wait(0.25)
+	end
+
+	task.wait(0.3)
+
+	-- Возвращаемся на место рыбалки
+	print("[Bucket] Teleporting back to fishing spot.")
+	teleportTo(originalCFrame.Position)
+	task.wait(0.25)
+
+	-- Снова берём удочку
+	ensureBottleRodEquipped()
+	task.wait(0.3)
+
+	return true
+end
+
+local function checkAndEmptyBucketIfNeeded()
+	if not isAutoFishing then return end
+
+	if isBucketFull() then
+		print("[Bucket] Bucket is FULL — going to empty it.")
+		emptyBucketAtCage()
+	else
+		print("[Bucket] Bucket not full, continuing fishing.")
+	end
+end
+
+-- ==========================================================
+-- CAST / BITE
+-- ==========================================================
 local function holdCastButton(duration)
 	local padMain = findPadMain()
 	if padMain then
@@ -357,7 +578,6 @@ local function absCenterX(obj)
 	return obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
 end
 
--- Короткий tap: mouse down → wait(duration) → mouse up
 local function tapAt(x, y, duration)
 	if not VirtualInputManager or x <= 0 or y <= 0 then return false end
 	pcall(function()
@@ -384,14 +604,12 @@ local function playMiniGame()
 		return false
 	end
 
-	-- КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: Ждём, пока внутри CentreBar прогрузятся Track, Fish и Streak1
 	print("[AutoFish] CentreBar found. Waiting for Track, Fish, Streak1...")
 	local elementsDeadline = os.clock() + 2
 	local ready = false
 	while isAutoFishing and os.clock() < elementsDeadline do
 		local _, track, fish, streak = getTrackChildren()
 		if track and fish and streak then
-			-- Ждем, пока у них появятся нормальные размеры (не 0)
 			if track.AbsoluteSize.X > 0 and fish.AbsoluteSize.X > 0 and streak.AbsoluteSize.X > 0 then
 				ready = true
 				break
@@ -423,14 +641,11 @@ local function playMiniGame()
 	local isHoldingRight = false
 	local holdX, holdY = 0, 0
 
-	-- Пока CentreBar жив — пульсируем
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
 		
-		-- Надежная проверка на исчезновение
 		if not bar or not bar.Parent or not bar.Visible or not track or not fish or not streak then
 			missCount = missCount + 1
-			-- Если объекты пропали на несколько кадров подряд (например, 5 раз по 0.02 = 0.1 сек), значит игра точно закончилась
 			if missCount > 5 then 
 				break 
 			end
@@ -438,7 +653,7 @@ local function playMiniGame()
 			continue
 		end
 		
-		missCount = 0 -- сбрасываем, если объекты на месте
+		missCount = 0
 
 		local fx = absCenterX(fish)
 		local sx = absCenterX(streak)
@@ -455,9 +670,7 @@ local function playMiniGame()
 			end
 			task.wait(0.01)
 		elseif diff > 0 then
-			-- Нужно двигать вправо
 			if not isHoldingRight then
-				-- Начинаем удержание
 				isHoldingRight = true
 				holdX, holdY = cx, cy
 				pcall(function()
@@ -467,9 +680,8 @@ local function playMiniGame()
 				isMouseHeld = true
 				heldMousePos = Vector2.new(holdX, holdY)
 			end
-			task.wait(0.01) -- Ждем смещения
+			task.wait(0.01)
 		else
-			-- Нужно двигать влево (отпускаем)
 			if isHoldingRight then
 				releaseHeldMouse()
 				isHoldingRight = false
@@ -478,7 +690,6 @@ local function playMiniGame()
 		end
 	end
 
-	-- Обязательно отпускаем мышь на выходе
 	if isHoldingRight then
 		releaseHeldMouse()
 	end
@@ -545,8 +756,14 @@ local function setAutoFish(enabled)
 
 		holdOnBite()
 
-		-- После отпускания Pad_main запускается мини-игра
 		local played = playMiniGame()
+
+		-- После успешной ловли проверяем ведро
+		if played and isAutoFishing then
+			task.wait(0.5) -- небольшая пауза, чтобы Count обновился
+			checkAndEmptyBucketIfNeeded()
+		end
+
 		return played
 	end
 
@@ -558,17 +775,20 @@ local function setAutoFish(enabled)
 			return
 		end
 
-		-- 1-й цикл
-		local played1 = runOneCycle()
+		-- Цикл пока включён Auto Fish (можно остановить кнопкой)
+		while isAutoFishing do
+			local played = runOneCycle()
+			if not isAutoFishing then break end
 
-		-- 2-й цикл
-		if played1 and isAutoFishing then
-			print("[AutoFish] Starting second cycle...")
-			task.wait(0.4)
-			runOneCycle()
+			if played then
+				print("[AutoFish] Cycle finished successfully, starting next...")
+				task.wait(0.5)
+			else
+				print("[AutoFish] Cycle failed, retrying in 1s...")
+				task.wait(1)
+			end
 		end
 
-		isAutoFishing = false
 		autoFishThread = nil
 		setAutoFishButtonText(false)
 	end)
