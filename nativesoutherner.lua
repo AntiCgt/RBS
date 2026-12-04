@@ -759,19 +759,12 @@ local function setAutoFish(enabled)
 		end
 
 		print("[AutoFish] Waiting for Bite...")
-		local biteDeadline = os.clock() + 12 -- таймаут на поклёвку
-		while isAutoFishing and not biteReceived and os.clock() < biteDeadline do
+		while isAutoFishing and not biteReceived do
 			task.wait(0.05)
 		end
 
 		if conn then conn:Disconnect() conn = nil end
 		if not isAutoFishing then
-			releaseHeldMouse()
-			return false
-		end
-
-		if not biteReceived then
-			print("[AutoFish] Bite timeout, restarting cycle.")
 			releaseHeldMouse()
 			return false
 		end
