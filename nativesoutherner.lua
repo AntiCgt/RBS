@@ -334,44 +334,94 @@ local function getAnyText(obj)
 	return nil
 end
 
-local function findBucketSlot()
+local cachedBucketSlot = nil
+
+local function scanForBucketOnce()
 	local hotbar = findHotbar()
 	if not hotbar then
-		print("[Bucket] Hotbar not found at all.")
-		return nil
+		return nil, "no_hotbar"
 	end
 
-	print("[Bucket] Scanning Hotbar children...")
-	-- 1) Прямые дети (как у Bottle)
+	-- 1) Прямые дети
 	for _, child in ipairs(hotbar:GetChildren()) do
 		local txt = getSlotText(child) or getAnyText(child)
-		print(string.format("  [Slot scan] %s | text='%s'", child.Name, tostring(txt)))
 		if txt and string.lower(txt) == "bucket" then
-			print("[Bucket] Found via direct child:", child:GetFullName())
-			return child
+			return child, "direct"
 		end
 	end
 
-	-- 2) Глубокий поиск по всем потомкам Hotbar
+	-- 2) Глубокий поиск по потомкам Hotbar
 	for _, desc in ipairs(hotbar:GetDescendants()) do
 		local txt = getAnyText(desc)
 		if txt and string.lower(txt) == "bucket" then
-			-- поднимаемся вверх до слота (объект с именем SlotN или родитель слота)
 			local slot = desc
 			while slot and slot ~= hotbar do
 				if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
-					print("[Bucket] Found via deep search, slot:", slot:GetFullName())
-					return slot
+					return slot, "deep"
 				end
 				slot = slot.Parent
 			end
-			-- если не нашли Slot* — возвращаем сам объект с текстом
-			print("[Bucket] Found text object (no Slot parent):", desc:GetFullName())
-			return desc
+			return desc, "text_obj"
 		end
 	end
 
-	print("[Bucket] Slot with text 'Bucket' not found after full scan.")
+	-- 3) Поиск по всему NS_UI (Hotbar иногда перестраивается)
+	local function searchIn(root)
+		if not root then return nil end
+		for _, desc in ipairs(root:GetDescendants()) do
+			local txt = getAnyText(desc)
+			if txt and string.lower(txt) == "bucket" then
+				local slot = desc
+				local guard = 0
+				while slot and slot.Parent and guard < 8 do
+					if string.match(slot.Name, "^Slot%d+$") then
+						return slot
+					end
+					slot = slot.Parent
+					guard += 1
+				end
+				return desc
+			end
+		end
+		return nil
+	end
+
+	local playerGui = LP:FindFirstChild("PlayerGui")
+	if playerGui then
+		local found = searchIn(playerGui:FindFirstChild("NS_UI"))
+		if found then return found, "ns_ui" end
+	end
+	local found2 = searchIn(CoreGui:FindFirstChild("NS_UI"))
+	if found2 then return found2, "core_ui" end
+
+	return nil, "not_found"
+end
+
+local function findBucketSlot()
+	-- Кэш, если ещё жив
+	if cachedBucketSlot and cachedBucketSlot.Parent then
+		local txt = getSlotText(cachedBucketSlot) or getAnyText(cachedBucketSlot)
+		if txt and string.lower(txt) == "bucket" then
+			return cachedBucketSlot
+		end
+		cachedBucketSlot = nil
+	end
+
+	-- UI слотов иногда появляется с задержкой после мини-игры — ретраи
+	for attempt = 1, 8 do
+		local slot, how = scanForBucketOnce()
+		if slot then
+			cachedBucketSlot = slot
+			print(string.format("[Bucket] Found (attempt %d, via %s): %s", attempt, tostring(how), slot:GetFullName()))
+			return slot
+		end
+		if attempt == 1 then
+			print("[Bucket] Slot not ready yet, retrying...")
+		end
+		task.wait(0.25)
+	end
+
+	print("[Bucket] Slot with text 'Bucket' not found after retries.")
 	return nil
 end
 
@@ -854,7 +904,7 @@ local function setAutoFish(enabled)
 
 		-- После успешной ловли проверяем ведро
 		if played and isAutoFishing then
-			task.wait(0.5) -- пауза, чтобы Count обновился
+			task.wait(1.2) -- пауза: UI слотов + Count успевают обновиться
 			checkAndEmptyBucketIfNeeded()
 		end
 
