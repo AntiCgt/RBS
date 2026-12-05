@@ -33,6 +33,7 @@ local autoBuildActive = false
 local autoBuildConnection = nil
 local noClipActive = false
 local noclipConnection = nil
+local autoBuildThread = nil
 
 -- ==========================================================
 -- FUNCTIONS
@@ -171,8 +172,14 @@ local function toggleAutoBuild()
     autoBuildActive = not autoBuildActive
 
     if autoBuildActive then
-        -- Запускаем в отдельном потоке, чтобы не блокировать Heartbeat
-        task.spawn(function()
+        -- Если старый поток ещё жив, убиваем его
+        if autoBuildThread then
+            task.cancel(autoBuildThread)
+            autoBuildThread = nil
+        end
+
+        -- Запускаем новый поток
+        autoBuildThread = task.spawn(function()
             while autoBuildActive do
                 local char = LP.Character
                 if not char or not char:FindFirstChild("HumanoidRootPart") then
@@ -199,12 +206,10 @@ local function toggleAutoBuild()
                 end
 
                 if #ghostList > 0 then
-                    -- Берем одного призрака
                     local ghost = ghostList[1]
                     local targetPos = ghost.Position
                     local teleportPos = targetPos + Vector3.new(0, 3, 0)
                     
-                    -- Телепорт и взгляд на цель
                     hrp.CFrame = CFrame.new(teleportPos, targetPos)
                     
                     local lookDir = (targetPos - teleportPos).Unit
@@ -212,13 +217,12 @@ local function toggleAutoBuild()
 
                     event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, fireLookVector)
                     
-                    -- Ждем, пока призрак исчезнет (значит сервер обработал)
                     local timeout = 0
                     while autoBuildActive and ghost.Parent and timeout < 30 do
                         task.wait(0.1)
                         timeout += 0.1
                     end
-                    task.wait(0.2) -- Небольшая пауза после успешного копания
+                    task.wait(0.2)
                 else
                     -- ЭТАП 2: Earth
                     local props = buildSite:FindFirstChild("Props")
@@ -233,17 +237,14 @@ local function toggleAutoBuild()
                         end
 
                         if #validEarths > 0 then
-                            -- Сортируем сверху вниз
                             table.sort(validEarths, function(a, b)
                                 return a.Position.Y > b.Position.Y
                             end)
 
-                            -- Берем ТОЛЬКО ОДИН верхний блок
                             local earth = validEarths[1]
                             local targetPos = earth.Position
                             local teleportPos = targetPos + Vector3.new(0, 3, 0)
                             
-                            -- Телепорт и взгляд на цель
                             hrp.CFrame = CFrame.new(teleportPos, targetPos)
                             
                             local lookDir = (targetPos - teleportPos).Unit
@@ -251,7 +252,6 @@ local function toggleAutoBuild()
 
                             event:FireServer(2, earth, targetPos, fireLookVector)
                             
-                            -- Ждем, пока блок исчезнет (или таймаут)
                             local timeout = 0
                             while autoBuildActive and earth.Parent and timeout < 5 do
                                 task.wait(0.1)
@@ -259,7 +259,6 @@ local function toggleAutoBuild()
                             end
                             task.wait(0.2)
                         else
-                            -- Нет блоков, ждем
                             task.wait(0.5)
                         end
                     else
@@ -269,10 +268,13 @@ local function toggleAutoBuild()
             end
         end)
     else
-        -- Просто флаг выключается, поток сам завершится
+        -- Выключаем: отменяем поток
+        if autoBuildThread then
+            task.cancel(autoBuildThread)
+            autoBuildThread = nil
+        end
     end
 end
-
 -- ==========================================================
 -- TABS DATA
 -- ==========================================================
