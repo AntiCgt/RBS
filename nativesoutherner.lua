@@ -1214,9 +1214,25 @@ local function playMiniGame()
 		return p.X + s.X * 0.5, p.Y + s.Y * 0.5
 	end
 
+	local function setHoldState(shouldHold)
+		if shouldHold and not isMouseHeld then
+			local cx, cy = clickPoint()
+			holdX, holdY = cx, cy
+			pcall(function()
+				VirtualInputManager:SendMouseMoveEvent(holdX, holdY, game)
+				VirtualInputManager:SendMouseButtonEvent(holdX, holdY, 0, true, game, 1)
+			end)
+			isMouseHeld = true
+			heldMousePos = Vector2.new(holdX, holdY)
+		elseif not shouldHold and isMouseHeld then
+			releaseHeldMouse()
+		end
+	end
+
 	local missCount = 0
-	local isHoldingRight = false
-	local holdX, holdY = 0, 0
+	local prevErr = nil
+	local prevTime = os.clock()
+	local filteredDeriv = 0
 
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
@@ -1232,45 +1248,44 @@ local function playMiniGame()
 
 		missCount = 0
 
+		local now = os.clock()
+		local dt = math.max(0.005, math.min(0.1, now - prevTime))
+		prevTime = now
+
+		local trackW = math.max(1, track.AbsoluteSize.X)
+		-- Нормализуем ошибку в долях ширины трека (-1..1)
 		local fx = absCenterX(fish)
 		local sx = absCenterX(streak)
-		local diff = fx - sx
-		local trackW = track.AbsoluteSize.X
-		local deadZone = math.max(2, trackW * 0.02)
+		local err = (fx - sx) / trackW
 
-		local cx, cy = clickPoint()
-
-		if math.abs(diff) <= deadZone then
-			if isHoldingRight then
-				releaseHeldMouse()
-				isHoldingRight = false
-			end
-			task.wait(0.01)
-		elseif diff > 0 then
-			if not isHoldingRight then
-				isHoldingRight = true
-				holdX, holdY = cx, cy
-				pcall(function()
-					VirtualInputManager:SendMouseMoveEvent(holdX, holdY, game)
-					VirtualInputManager:SendMouseButtonEvent(holdX, holdY, 0, true, game, 1)
-				end)
-				isMouseHeld = true
-				heldMousePos = Vector2.new(holdX, holdY)
-			end
-			task.wait(0.01)
-		else
-			if isHoldingRight then
-				releaseHeldMouse()
-				isHoldingRight = false
-			end
-			task.wait(0.01)
+		local deriv = 0
+		if prevErr ~= nil then
+			local rawDeriv = (err - prevErr) / dt
+			filteredDeriv = filteredDeriv * 0.65 + rawDeriv * 0.35
+			deriv = filteredDeriv
 		end
+		prevErr = err
+
+		-- PD-сигнал: положительный = нужно тянуть вправо, отрицательный = дать уйти влево
+		-- Коэффициент при deriv гасит разгон, чтобы не пролетать мимо Fish
+		local control = err * 2.4 + deriv * 0.22
+		local deadZone = 0.015 -- ~1.5% ширины трека
+
+		local shouldHold = false
+		if math.abs(err) <= deadZone and math.abs(deriv) < 0.15 then
+			-- Уже на цели и почти не движемся: лёгкий импульс для удержания
+			shouldHold = (control > 0.02)
+		else
+			-- Импульсный порог: чем сильнее control, тем чаще/дольше держим кнопку
+			local pulseThreshold = math.clamp(0.18 - math.abs(control) * 0.16, 0.01, 0.18)
+			shouldHold = (control > pulseThreshold)
+		end
+
+		setHoldState(shouldHold)
+		task.wait(0.015)
 	end
 
-	if isHoldingRight then
-		releaseHeldMouse()
-	end
-
+	releaseHeldMouse()
 	print("[AutoFish] Mini-game ended (CentreBar gone).")
 	return true
 end
