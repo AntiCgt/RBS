@@ -1242,7 +1242,7 @@ local function playMiniGame()
 		absCenterX(initFish), absCenterX(initStreak), tostring(VirtualInputManager ~= nil)))
 
 	local missCount = 0
-	local brakeTick = false
+	local hoverTick = false
 	local lastLogTime = 0
 	local prevFx, prevSx = nil, nil
 
@@ -1267,31 +1267,27 @@ local function playMiniGame()
 		local sx = absCenterX(streak)
 		local diff = fx - sx -- > 0: рыба правее, < 0: рыба левее
 		local trackW = math.max(1, track.AbsoluteSize.X)
-
 		local deadZone = math.max(3, trackW * 0.025)
-		local brakeZone = math.max(12, trackW * 0.10)
 
-		brakeTick = not brakeTick
+		hoverTick = not hoverTick
 
 		local actionName = ""
 		if diff > deadZone then
-			if diff < brakeZone and brakeTick then
-				actionName = "BRAKE_RELEASE"
-				releaseMouse("brakeZone")
-			else
-				actionName = "PULL_RIGHT"
-				holdMouse("diff>deadZone")
-			end
+			-- Рыба правее: тянем вправо без преждевременного отпускания
+			actionName = "PULL_RIGHT"
+			holdMouse("diff>deadZone")
 		elseif diff < -deadZone then
+			-- Рыба левее: отпускаем, чтобы полоса шла влево
 			actionName = "LET_LEFT"
 			releaseMouse("diff<-deadZone")
 		else
-			if brakeTick then
+			-- В зоне цели: слегка поддерживаем на месте
+			if hoverTick then
 				actionName = "HOVER_HOLD"
-				holdMouse("deadZone_pulse")
+				holdMouse("in_deadZone")
 			else
 				actionName = "HOVER_RELEASE"
-				releaseMouse("deadZone_brake")
+				releaseMouse("in_deadZone")
 			end
 		end
 
