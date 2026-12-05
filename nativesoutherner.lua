@@ -264,38 +264,118 @@ local function clickGuiObjectOnce(obj, yOffsetRatio, extraYOffset, humanHold)
 	end
 end
 
-local function findBottleRodIn(container)
-	if not container then return nil end
+-- ==========================================================
+-- ROD SELECTION BY RodLevel
+-- ==========================================================
+local function trimString(str)
+	if type(str) ~= "string" then return "" end
+	return string.match(str, "^%s*(.-)%s*$") or ""
+end
+
+local function extractRodKeyword(rodName)
+	local low = string.lower(tostring(rodName or ""))
+	-- Убираем слово "rod" (и пробелы вокруг него)
+	local withoutRod = string.gsub(low, "%f[%a]rod%f[%A]", "")
+	withoutRod = trimString(withoutRod)
+	if withoutRod ~= "" then
+		return withoutRod
+	end
+	return trimString(low)
+end
+
+local function getRodLevel(inst)
+	if not inst or not inst.GetAttribute then return nil end
+	local ok, val = pcall(function()
+		return inst:GetAttribute("RodLevel")
+	end)
+	if not ok or val == nil then return nil end
+	local num = tonumber(val)
+	return num
+end
+
+local function collectRodsFrom(container, outList)
+	if not container then return end
 	for _, desc in ipairs(container:GetDescendants()) do
-		if string.lower(desc.Name) == "bottle rod" then
-			return desc
+		local lvl = getRodLevel(desc)
+		if lvl ~= nil then
+			table.insert(outList, {
+				instance = desc,
+				level = lvl,
+				container = container,
+			})
 		end
 	end
-	return nil
 end
 
-local function isBottleRodEquipped()
-	return findBottleRodIn(LP.Character) ~= nil
+local function findBestRod()
+	local candidates = {}
+	collectRodsFrom(LP.Character, candidates)
+	collectRodsFrom(LP:FindFirstChild("Backpack"), candidates)
+
+	local best = nil
+	for _, item in ipairs(candidates) do
+		if not best or item.level > best.level then
+			best = item
+		end
+	end
+
+	if not best then
+		return nil, nil, nil
+	end
+
+	local keyword = extractRodKeyword(best.instance.Name)
+	return best.instance, best.level, keyword
 end
 
-local function isBottleRodInBackpack()
-	return findBottleRodIn(LP:FindFirstChild("Backpack")) ~= nil
+local function isRodEquippedInCharacter(bestRodInst)
+	local char = LP.Character
+	if not char then return false end
+	if bestRodInst and bestRodInst:IsDescendantOf(char) then
+		return true
+	end
+	local _, _, keyword = findBestRod()
+	if keyword and keyword ~= "" then
+		for _, desc in ipairs(char:GetDescendants()) do
+			if getRodLevel(desc) ~= nil and string.find(string.lower(desc.Name), keyword, 1, true) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
-local function findBottleSlot()
+local function isRodInBackpack(bestRodInst)
+	local backpack = LP:FindFirstChild("Backpack")
+	if not backpack then return false end
+	if bestRodInst and bestRodInst:IsDescendantOf(backpack) then
+		return true
+	end
+	local _, _, keyword = findBestRod()
+	if keyword and keyword ~= "" then
+		for _, desc in ipairs(backpack:GetDescendants()) do
+			if getRodLevel(desc) ~= nil and string.find(string.lower(desc.Name), keyword, 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function findSlotByKeyword(keyword)
+	if type(keyword) ~= "string" or keyword == "" then return nil end
 	local hotbar = findHotbar()
 	if not hotbar then return nil end
 
 	for _, child in ipairs(hotbar:GetChildren()) do
 		local txt = getSlotText(child)
-		if txt and string.find(string.lower(txt), "bottle", 1, true) then
+		if txt and string.find(string.lower(txt), keyword, 1, true) then
 			return child
 		end
 	end
 
 	for _, desc in ipairs(hotbar:GetDescendants()) do
 		local txt = getSlotText(desc)
-		if txt and string.find(string.lower(txt), "bottle", 1, true) then
+		if txt and string.find(string.lower(txt), keyword, 1, true) then
 			local slot = desc
 			while slot and slot ~= hotbar do
 				if string.match(slot.Name, "^Slot%d+$") or string.find(string.lower(slot.Name), "slot") then
@@ -310,34 +390,49 @@ local function findBottleSlot()
 	return nil
 end
 
-local function ensureBottleRodEquipped()
-	local equipped = isBottleRodEquipped()
-	local inBackpack = isBottleRodInBackpack()
-	print("[AutoFish] Start check -> equipped:", equipped, "inBackpack:", inBackpack)
-
-	if equipped or not inBackpack then return end
-
-	local bottleSlot = findBottleSlot()
-	if not bottleSlot then
-		warn("[AutoFish] Slot with text 'Bottle' not found.")
-		return
+local function ensureBestRodEquipped()
+	local bestRod, bestLevel, keyword = findBestRod()
+	if not bestRod then
+		warn("[AutoFish] No rod with attribute 'RodLevel' found in Character or Backpack.")
+		return false
 	end
 
-	clickGuiObjectOnce(bottleSlot, 1.15, 18, false)
+	local equipped = isRodEquippedInCharacter(bestRod)
+	local inBackpack = isRodInBackpack(bestRod)
+	print(string.format("[AutoFish] Best rod: '%s' (RodLevel=%s, keyword='%s') -> equipped=%s, inBackpack=%s",
+		bestRod.Name, tostring(bestLevel), tostring(keyword), tostring(equipped), tostring(inBackpack)))
+
+	if equipped then
+		return true
+	end
+
+	if not inBackpack then
+		return false
+	end
+
+	local targetSlot = findSlotByKeyword(keyword)
+	if not targetSlot then
+		warn(string.format("[AutoFish] Slot with keyword '%s' not found.", tostring(keyword)))
+		return false
+	end
+
+	clickGuiObjectOnce(targetSlot, 1.15, 18, false)
 
 	local deadline = os.clock() + 1.5
 	while os.clock() < deadline do
-		if isBottleRodEquipped() or not isBottleRodInBackpack() then break end
+		if isRodEquippedInCharacter(bestRod) or not isRodInBackpack(bestRod) then break end
 		task.wait(0.05)
 	end
-	print("[AutoFish] After click -> equipped:", isBottleRodEquipped(), "inBackpack:", isBottleRodInBackpack())
+	print("[AutoFish] After click -> equipped:", isRodEquippedInCharacter(bestRod), "inBackpack:", isRodInBackpack(bestRod))
+	return isRodEquippedInCharacter(bestRod)
 end
 
 local function unequipRodIfEquipped()
-	if not isBottleRodEquipped() then return end
-	local bottleSlot = findBottleSlot()
-	if bottleSlot then
-		clickGuiObjectOnce(bottleSlot, 1.15, 18, false)
+	local bestRod, _, keyword = findBestRod()
+	if not isRodEquippedInCharacter(bestRod) then return end
+	local targetSlot = findSlotByKeyword(keyword)
+	if targetSlot then
+		clickGuiObjectOnce(targetSlot, 1.15, 18, false)
 		task.wait(0.25)
 	end
 end
@@ -889,7 +984,7 @@ local function runSellCageFlow(returnCFrame)
 
 	unequipRodIfEquipped()
 	task.wait(0.25)
-	ensureBottleRodEquipped()
+	ensureBestRodEquipped()
 	task.wait(0.3)
 
 	print("[SellCage] === Sell Cage flow finished ===")
@@ -985,7 +1080,7 @@ local function emptyBucketAtCage()
 
 	unequipRodIfEquipped()
 	task.wait(0.2)
-	ensureBottleRodEquipped()
+	ensureBestRodEquipped()
 	task.wait(0.3)
 
 	return true
@@ -1205,7 +1300,7 @@ local function setAutoFish(enabled)
 	local function runOneCycle()
 		if not isAutoFishing then return false end
 
-		ensureBottleRodEquipped()
+		ensureBestRodEquipped()
 		if not isAutoFishing then return false end
 
 		local biteReceived = false
@@ -1267,7 +1362,7 @@ local function setAutoFish(enabled)
 	end
 
 	autoFishThread = task.spawn(function()
-		ensureBottleRodEquipped()
+		ensureBestRodEquipped()
 		if not isAutoFishing then
 			autoFishThread = nil
 			setAutoFishButtonText(false)
