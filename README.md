@@ -28,3 +28,7 @@ Million Nails
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/millionnails.lua"))()
 ```
+Native Southerner
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AntiCgt/RBS/refs/heads/main/nativesoutherner.lua"))()
+```
