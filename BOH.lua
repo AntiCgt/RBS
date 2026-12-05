@@ -178,6 +178,9 @@ local function toggleAutoBuild()
             autoBuildThread = nil
         end
 
+        -- Сбрасываем черный список при каждом включении
+        blockedEarths = {}
+
         autoBuildThread = task.spawn(function()
             while autoBuildActive do
                 local char = LP.Character
@@ -228,50 +231,112 @@ local function toggleAutoBuild()
                     local earthFolder = props and props:FindFirstChild("Earth")
                     
                     if earthFolder then
-                        local validEarths = {}
+                        -- Собираем все доступные блоки Earth
+                        local allEarths = {}
                         for _, earth in ipairs(earthFolder:GetChildren()) do
                             if earth.Name == "Earth" then
-                                -- Пропускаем те, что уже в черном списке
-                                if not blockedEarths[earth] then
-                                    table.insert(validEarths, earth)
-                                end
+                                table.insert(allEarths, earth)
                             end
                         end
 
-                        if #validEarths > 0 then
-                            table.sort(validEarths, function(a, b)
+                        if #allEarths > 0 then
+                            -- Сортируем по высоте (сверху вниз)
+                            table.sort(allEarths, function(a, b)
                                 return a.Position.Y > b.Position.Y
                             end)
 
-                            local earth = validEarths[1]
-                            local targetPos = earth.Position
-                            local teleportPos = targetPos + Vector3.new(0, 3, 0)
+                            -- Находим первый доступный слой (игнорируя черный список)
+                            local currentLayerY = nil
+                            local candidates = {}
                             
-                            hrp.CFrame = CFrame.new(teleportPos, targetPos)
-                            
-                            local lookDir = (targetPos - teleportPos).Unit
-                            local fireLookVector = Vector3.new(lookDir.X, -0.72, lookDir.Z)
-
-                            event:FireServer(2, earth, targetPos, fireLookVector)
-                            
-                            -- Ждем исчезновения, но недолго (2 секунды)
-                            local timeout = 0
-                            local destroyed = false
-                            while autoBuildActive and earth.Parent and timeout < 2 do
-                                task.wait(0.1)
-                                timeout += 0.1
+                            for _, earth in ipairs(allEarths) do
+                                if blockedEarths[earth] then continue end
+                                
+                                local y = earth.Position.Y
+                                
+                                if not currentLayerY then
+                                    currentLayerY = y
+                                    table.insert(candidates, earth)
+                                else
+                                    if math.abs(y - currentLayerY) < 0.5 then
+                                        table.insert(candidates, earth)
+                                    else
+                                        break -- Блок ниже — это уже другой слой
+                                    end
+                                end
                             end
-                            
-                            -- Если блок не исчез — значит, копать нельзя, добавляем в черный список
-                            if earth.Parent then
-                                blockedEarths[earth] = true
-                                -- Небольшая пауза, чтобы не спамить
-                                task.wait(0.1)
+
+                            if #candidates > 0 then
+                                -- Вычисляем геометрический центр всех кандидатов на этом слое
+                                local sumX, sumZ = 0, 0
+                                for _, earth in ipairs(candidates) do
+                                    sumX = sumX + earth.Position.X
+                                    sumZ = sumZ + earth.Position.Z
+                                end
+                                local centerX = sumX / #candidates
+                                local centerZ = sumZ / #candidates
+                                local centerPos = Vector3.new(centerX, currentLayerY, centerZ)
+
+                                -- Находим ближайший блок к центру поля
+                                local closestEarth = nil
+                                local minDist = math.huge
+                                for _, earth in ipairs(candidates) do
+                                    local dist = (earth.Position - centerPos).Magnitude
+                                    if dist < minDist then
+                                        minDist = dist
+                                        closestEarth = earth
+                                    end
+                                end
+
+                                if closestEarth then
+                                    local targetPos = closestEarth.Position
+                                    local teleportPos = targetPos + Vector3.new(0, 3, 0)
+                                    
+                                    hrp.CFrame = CFrame.new(teleportPos, targetPos)
+                                    
+                                    local lookDir = (targetPos - teleportPos).Unit
+                                    local fireLookVector = Vector3.new(lookDir.X, -0.72, lookDir.Z)
+
+                                    event:FireServer(2, closestEarth, targetPos, fireLookVector)
+                                    
+                                    local timeout = 0
+                                    while autoBuildActive and closestEarth.Parent and timeout < 2 do
+                                        task.wait(0.1)
+                                        timeout += 0.1
+                                    end
+                                    
+                                    if closestEarth.Parent then
+                                        -- Блок не исчез — значит, копать нельзя
+                                        blockedEarths[closestEarth] = true
+                                        task.wait(0.1)
+                                    else
+                                        -- Успешно скопали — продолжаем
+                                        task.wait(0.1)
+                                    end
+                                end
                             else
-                                task.wait(0.2) -- Успешно скопали
+                                -- Все блоки на верхнем слое оказались в черном списке
+                                -- Опускаемся ниже: очищаем черный список, оставляя только самый верхний заблокированный уровень
+                                local highestBlockedY = -math.huge
+                                for earth in pairs(blockedEarths) do
+                                    if earth and earth.Parent then
+                                        highestBlockedY = math.max(highestBlockedY, earth.Position.Y)
+                                    end
+                                end
+                                
+                                if highestBlockedY > -math.huge then
+                                    local newBlocked = {}
+                                    for earth in pairs(blockedEarths) do
+                                        if earth and earth.Parent and earth.Position.Y >= highestBlockedY - 0.5 then
+                                            newBlocked[earth] = true
+                                        end
+                                    end
+                                    blockedEarths = newBlocked
+                                end
+                                
+                                task.wait(0.5)
                             end
                         else
-                            -- Все блоки в черном списке, ждем
                             task.wait(0.5)
                         end
                     else
