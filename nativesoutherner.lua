@@ -274,7 +274,6 @@ end
 
 local function extractRodKeyword(rodName)
 	local low = string.lower(tostring(rodName or ""))
-	-- Убираем слово "rod" (и пробелы вокруг него)
 	local withoutRod = string.gsub(low, "%f[%a]rod%f[%A]", "")
 	withoutRod = trimString(withoutRod)
 	if withoutRod ~= "" then
@@ -289,8 +288,7 @@ local function getRodLevel(inst)
 		return inst:GetAttribute("RodLevel")
 	end)
 	if not ok or val == nil then return nil end
-	local num = tonumber(val)
-	return num
+	return tonumber(val)
 end
 
 local function collectRodsFrom(container, outList)
@@ -1212,39 +1210,26 @@ local function playMiniGame()
 		return p.X + s.X * 0.5, p.Y + s.Y * 0.5
 	end
 
-	local function holdMouse(reason)
+	local function holdMouse()
 		if isMouseHeld then return end
 		local cx, cy = clickPoint()
-		local okMove, errMove = pcall(function()
+		pcall(function()
 			VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
-		end)
-		local okDown, errDown = pcall(function()
 			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
 		end)
 		isMouseHeld = true
 		heldMousePos = Vector2.new(cx, cy)
-		print(string.format("[AutoFish][MiniGame] HOLD -> pos=(%.1f, %.1f) reason=%s moveOk=%s(%s) downOk=%s(%s)",
-			cx, cy, tostring(reason), tostring(okMove), tostring(errMove), tostring(okDown), tostring(errDown)))
 	end
 
-	local function releaseMouse(reason)
+	local function releaseMouse()
 		if not isMouseHeld then return end
-		local pos = heldMousePos
 		releaseHeldMouse()
-		print(string.format("[AutoFish][MiniGame] RELEASE -> lastPos=%s reason=%s",
-			pos and string.format("(%.1f, %.1f)", pos.X, pos.Y) or "nil", tostring(reason)))
 	end
-
-	local _, initTrack, initFish, initStreak = getTrackChildren()
-	print(string.format("[AutoFish][MiniGame] START -> trackPos=(%.1f, %.1f) trackSize=(%.1f, %.1f) fishX=%.1f streakX=%.1f VIM=%s",
-		initTrack.AbsolutePosition.X, initTrack.AbsolutePosition.Y,
-		initTrack.AbsoluteSize.X, initTrack.AbsoluteSize.Y,
-		absCenterX(initFish), absCenterX(initStreak), tostring(VirtualInputManager ~= nil)))
 
 	local missCount = 0
-	local hoverTick = false
 	local lastLogTime = 0
-	local prevFx, prevSx = nil, nil
+	local prevFx, prevSx, prevTime = nil, nil, nil
+	local velFx, velSx = 0, 0
 
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
@@ -1252,60 +1237,65 @@ local function playMiniGame()
 		if not bar or not bar.Parent or not bar.Visible or not track or not fish or not streak then
 			missCount = missCount + 1
 			if missCount > 5 then
-				print(string.format("[AutoFish][MiniGame] Exit condition: bar=%s visible=%s track=%s fish=%s streak=%s",
-					tostring(bar ~= nil), tostring(bar and bar.Visible), tostring(track ~= nil),
-					tostring(fish ~= nil), tostring(streak ~= nil)))
 				break
 			end
-			task.wait(0.02)
+			RunService.RenderStepped:Wait()
 			continue
 		end
 
 		missCount = 0
 
+		local now = os.clock()
 		local fx = absCenterX(fish)
 		local sx = absCenterX(streak)
-		local diff = fx - sx -- > 0: рыба правее, < 0: рыба левее
-		local trackW = math.max(1, track.AbsoluteSize.X)
-		local deadZone = math.max(3, trackW * 0.025)
 
-		hoverTick = not hoverTick
+		if prevFx and prevSx and prevTime then
+			local dt = math.max(0.004, now - prevTime)
+			local instVelFx = (fx - prevFx) / dt
+			local instVelSx = (sx - prevSx) / dt
+			velFx = velFx * 0.5 + instVelFx * 0.5
+			velSx = velSx * 0.5 + instVelSx * 0.5
+		end
+		prevFx = fx
+		prevSx = sx
+		prevTime = now
+
+		local trackW = math.max(1, track.AbsoluteSize.X)
+		local deadZone = math.max(2, trackW * 0.012)
+
+		local lookaheadSec = 0.045
+		local predFx = fx + velFx * lookaheadSec
+		local predSx = sx + velSx * lookaheadSec
+		local predDiff = predFx - predSx
+		local rawDiff = fx - sx
 
 		local actionName = ""
-		if diff > deadZone then
-			-- Рыба правее: тянем вправо без преждевременного отпускания
-			actionName = "PULL_RIGHT"
-			holdMouse("diff>deadZone")
-		elseif diff < -deadZone then
-			-- Рыба левее: отпускаем, чтобы полоса шла влево
-			actionName = "LET_LEFT"
-			releaseMouse("diff<-deadZone")
-		else
-			-- В зоне цели: слегка поддерживаем на месте
-			if hoverTick then
-				actionName = "HOVER_HOLD"
-				holdMouse("in_deadZone")
+		if math.abs(rawDiff) <= deadZone and math.abs(velSx) < trackW * 0.15 then
+			if rawDiff > 0.5 then
+				actionName = "CENTER_HOLD"
+				holdMouse()
 			else
-				actionName = "HOVER_RELEASE"
-				releaseMouse("in_deadZone")
+				actionName = "CENTER_RELEASE"
+				releaseMouse()
 			end
+		elseif predDiff > 0 then
+			actionName = "PULL_RIGHT"
+			holdMouse()
+		else
+			actionName = "LET_LEFT"
+			releaseMouse()
 		end
 
-		local now = os.clock()
 		if now - lastLogTime >= 0.25 then
 			lastLogTime = now
-			local dfx = prevFx and (fx - prevFx) or 0
-			local dsx = prevSx and (sx - prevSx) or 0
-			print(string.format("[AutoFish][MiniGame] fx=%.1f(d%+.1f) sx=%.1f(d%+.1f) diff=%+.1f | act=%s held=%s",
-				fx, dfx, sx, dsx, diff, actionName, tostring(isMouseHeld)))
-			prevFx = fx
-			prevSx = sx
+			print(string.format("[AutoFish][MiniGame] fx=%.1f sx=%.1f diff=%+.1f predDiff=%+.1f | act=%s held=%s",
+				fx, sx, rawDiff, predDiff, actionName, tostring(isMouseHeld)))
 		end
 
-		task.wait(0.02)
+		RunService.RenderStepped:Wait()
 	end
 
-	releaseMouse("miniGame_end")
+	releaseMouse()
 	print("[AutoFish][MiniGame] Mini-game ended.")
 	return true
 end
@@ -1389,10 +1379,6 @@ local function setAutoFish(enabled)
 
 		local played = playMiniGame()
 
-		if played and isAutoFishing then
-			checkAndEmptyBucketIfNeeded()
-		end
-
 		return played
 	end
 
@@ -1416,7 +1402,10 @@ local function setAutoFish(enabled)
 					task.wait(0.1)
 				end
 				if not isAutoFishing then break end
-				print("[AutoFish] Animation done, starting next cycle...")
+				print("[AutoFish] Animation done, checking bucket count...")
+				checkAndEmptyBucketIfNeeded()
+				if not isAutoFishing then break end
+				print("[AutoFish] Starting next cycle...")
 			else
 				print("[AutoFish] Recasting in 1.2s...")
 				task.wait(1.2)
