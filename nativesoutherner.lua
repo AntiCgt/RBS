@@ -1177,11 +1177,11 @@ local function playMiniGame()
 
 	if not isAutoFishing then return false end
 	if not findCentreBar() then
-		warn("[AutoFish] CentreBar did not appear.")
+		warn("[AutoFish][MiniGame] CentreBar did not appear.")
 		return false
 	end
 
-	print("[AutoFish] CentreBar found. Waiting for Track, Fish, Streak1...")
+	print("[AutoFish][MiniGame] CentreBar found. Waiting for Track, Fish, Streak1...")
 	local elementsDeadline = os.clock() + 2
 	local ready = false
 	while isAutoFishing and os.clock() < elementsDeadline do
@@ -1196,11 +1196,9 @@ local function playMiniGame()
 	end
 
 	if not ready then
-		warn("[AutoFish] Mini-game elements (Track/Fish/Streak) failed to load in time.")
+		warn("[AutoFish][MiniGame] Mini-game elements (Track/Fish/Streak) failed to load in time.")
 		return false
 	end
-
-	print("[AutoFish] Mini-game started. Tracking Fish with Streak1...")
 
 	local function clickPoint()
 		local _, track = getTrackChildren()
@@ -1214,25 +1212,39 @@ local function playMiniGame()
 		return p.X + s.X * 0.5, p.Y + s.Y * 0.5
 	end
 
-	local function holdMouse()
+	local function holdMouse(reason)
 		if isMouseHeld then return end
 		local cx, cy = clickPoint()
-		pcall(function()
+		local okMove, errMove = pcall(function()
 			VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
+		end)
+		local okDown, errDown = pcall(function()
 			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
 		end)
 		isMouseHeld = true
 		heldMousePos = Vector2.new(cx, cy)
+		print(string.format("[AutoFish][MiniGame] HOLD -> pos=(%.1f, %.1f) reason=%s moveOk=%s(%s) downOk=%s(%s)",
+			cx, cy, tostring(reason), tostring(okMove), tostring(errMove), tostring(okDown), tostring(errDown)))
 	end
 
-	local function releaseMouse()
-		if isMouseHeld then
-			releaseHeldMouse()
-		end
+	local function releaseMouse(reason)
+		if not isMouseHeld then return end
+		local pos = heldMousePos
+		releaseHeldMouse()
+		print(string.format("[AutoFish][MiniGame] RELEASE -> lastPos=%s reason=%s",
+			pos and string.format("(%.1f, %.1f)", pos.X, pos.Y) or "nil", tostring(reason)))
 	end
+
+	local _, initTrack, initFish, initStreak = getTrackChildren()
+	print(string.format("[AutoFish][MiniGame] START -> trackPos=(%.1f, %.1f) trackSize=(%.1f, %.1f) fishX=%.1f streakX=%.1f VIM=%s",
+		initTrack.AbsolutePosition.X, initTrack.AbsolutePosition.Y,
+		initTrack.AbsoluteSize.X, initTrack.AbsoluteSize.Y,
+		absCenterX(initFish), absCenterX(initStreak), tostring(VirtualInputManager ~= nil)))
 
 	local missCount = 0
 	local brakeTick = false
+	local lastLogTime = 0
+	local prevFx, prevSx = nil, nil
 
 	while isAutoFishing do
 		local bar, track, fish, streak = getTrackChildren()
@@ -1240,6 +1252,9 @@ local function playMiniGame()
 		if not bar or not bar.Parent or not bar.Visible or not track or not fish or not streak then
 			missCount = missCount + 1
 			if missCount > 5 then
+				print(string.format("[AutoFish][MiniGame] Exit condition: bar=%s visible=%s track=%s fish=%s streak=%s",
+					tostring(bar ~= nil), tostring(bar and bar.Visible), tostring(track ~= nil),
+					tostring(fish ~= nil), tostring(streak ~= nil)))
 				break
 			end
 			task.wait(0.02)
@@ -1258,30 +1273,44 @@ local function playMiniGame()
 
 		brakeTick = not brakeTick
 
+		local actionName = ""
 		if diff > deadZone then
-			-- Рыба правее: вблизи цели слегка притормаживаем через тик, дальше тянем постоянно
 			if diff < brakeZone and brakeTick then
-				releaseMouse()
+				actionName = "BRAKE_RELEASE"
+				releaseMouse("brakeZone")
 			else
-				holdMouse()
+				actionName = "PULL_RIGHT"
+				holdMouse("diff>deadZone")
 			end
 		elseif diff < -deadZone then
-			-- Рыба левее: отпускаем, чтобы полоса уходила влево
-			releaseMouse()
+			actionName = "LET_LEFT"
+			releaseMouse("diff<-deadZone")
 		else
-			-- Почти на рыбе: держим короткими импульсами, чтобы не провалиться влево
 			if brakeTick then
-				holdMouse()
+				actionName = "HOVER_HOLD"
+				holdMouse("deadZone_pulse")
 			else
-				releaseMouse()
+				actionName = "HOVER_RELEASE"
+				releaseMouse("deadZone_brake")
 			end
+		end
+
+		local now = os.clock()
+		if now - lastLogTime >= 0.25 then
+			lastLogTime = now
+			local dfx = prevFx and (fx - prevFx) or 0
+			local dsx = prevSx and (sx - prevSx) or 0
+			print(string.format("[AutoFish][MiniGame] fx=%.1f(d%+.1f) sx=%.1f(d%+.1f) diff=%+.1f | act=%s held=%s",
+				fx, dfx, sx, dsx, diff, actionName, tostring(isMouseHeld)))
+			prevFx = fx
+			prevSx = sx
 		end
 
 		task.wait(0.02)
 	end
 
-	releaseMouse()
-	print("[AutoFish] Mini-game ended (CentreBar gone).")
+	releaseMouse("miniGame_end")
+	print("[AutoFish][MiniGame] Mini-game ended.")
 	return true
 end
 
