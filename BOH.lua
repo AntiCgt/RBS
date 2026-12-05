@@ -184,18 +184,23 @@ local function toggleAutoBuild()
             local event = game:GetService("ReplicatedStorage"):WaitForChild("ForestHouse"):WaitForChild("Remotes"):WaitForChild("Act")
             if not event then return end
 
-            local lookVector = hrp.CFrame.LookVector
-            local playerLookVector = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
-
             -- ЭТАП 1: Ghosts
             local ghostsFolder = buildSite:FindFirstChild("Ghosts")
             if ghostsFolder and #ghostsFolder:GetChildren() > 0 then
                 for _, ghost in ipairs(ghostsFolder:GetChildren()) do
                     if ghost.Name ~= "Ghost" then continue end
+                    
                     local targetPos = ghost.Position
-                    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
+                    -- Смотрим прямо на призрака (чуть выше, чтобы не смотреть в пол)
+                    local lookAt = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos)
+                    hrp.CFrame = lookAt
+                    
+                    -- Вектор взгляда для ивента (направление от игрока к призраку)
+                    local lookDir = (targetPos - hrp.Position).Unit
+                    local fireLookVector = Vector3.new(lookDir.X, -0.52, lookDir.Z)
+
                     pcall(function()
-                        event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, Vector3.new(playerLookVector.X, -0.52, playerLookVector.Z))
+                        event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, fireLookVector)
                     end)
                     task.wait(0.15)
                 end
@@ -206,20 +211,10 @@ local function toggleAutoBuild()
             local props = buildSite:FindFirstChild("Props")
             local earthFolder = props and props:FindFirstChild("Earth")
             if earthFolder and #earthFolder:GetChildren() > 0 then
-                local allowedData = getCarveAllowedData()
                 local validEarths = {}
 
                 for _, earth in ipairs(earthFolder:GetChildren()) do
                     if earth.Name ~= "Earth" then continue end
-                    
-                    -- Проверяем, можно ли копать по атрибуту CarveAllowed
-                    -- Так как мы не знаем, как Earth привязан к слою, 
-                    -- мы просто берем минимальную высоту из всех слоев, чтобы не копать слишком низко
-                    -- В большинстве игр Earth имеет координату Y, которую можно сверить.
-                    
-                    -- Если у Earth нет слоя, мы копаем всё, что выше минимальной границы
-                    -- (либо просто сортируем по высоте и копаем сверху)
-                    
                     table.insert(validEarths, earth)
                 end
 
@@ -229,15 +224,23 @@ local function toggleAutoBuild()
                 end)
 
                 for _, earth in ipairs(validEarths) do
-                    -- Если мы знаем слой и высоту, можем добавить проверку:
-                    -- if earth.Position.Y < allowedData[earthLayer] then continue end
-                    
                     local targetPos = earth.Position
-                    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
+                    
+                    -- 1. Ставим персонажа чуть выше блока
+                    local teleportPos = targetPos + Vector3.new(0, 3, 0)
+                    
+                    -- 2. Заставляем персонажа смотреть ПРЯМО НА БЛОК
+                    hrp.CFrame = CFrame.new(teleportPos, targetPos)
+                    
+                    -- 3. Вычисляем вектор направления взгляда для ивента
+                    local lookDir = (targetPos - teleportPos).Unit
+                    -- Для Earth в прошлом скрипте Y был -0.72
+                    local fireLookVector = Vector3.new(lookDir.X, -0.72, lookDir.Z)
+
                     pcall(function()
-                        event:FireServer(2, earth, targetPos, Vector3.new(playerLookVector.X, -0.72, playerLookVector.Z))
+                        event:FireServer(2, earth, targetPos, fireLookVector)
                     end)
-                    task.wait(0.15) -- Небольшая задержка, чтобы сервер успевал обрабатывать
+                    task.wait(0.15)
                 end
             end
         end)
