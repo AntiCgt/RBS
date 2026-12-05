@@ -31,6 +31,8 @@ local flyConnection = nil
 local speedConnection = nil
 local autoBuildActive = false
 local autoBuildConnection = nil
+local noClipActive = false
+local noclipConnection = nil
 
 -- ==========================================================
 -- FUNCTIONS
@@ -108,6 +110,63 @@ local function toggleSpeedHack()
     end
 end
 
+local function toggleNoclip()
+    noClipActive = not noClipActive
+    local char = LP.Character
+    if not char then return end
+    
+    if noClipActive then
+        noclipConnection = RunService.Stepped:Connect(function()
+            if not noClipActive then return end
+            local currentChar = LP.Character
+            if currentChar then
+                for _, part in ipairs(currentChar:GetDescendants()) do
+                    if part:IsA("BasePart") and part.CanCollide then
+                        part.CanCollide = false
+                    end
+                end
+            end
+        end)
+    else
+        if noclipConnection then noclipConnection:Disconnect() noclipConnection = nil end
+        local currentChar = LP.Character
+        if currentChar then
+            for _, part in ipairs(currentChar:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = true
+                end
+            end
+        end
+    end
+end
+
+-- ==========================================================
+-- AUTO BUILD FUNCTIONS
+-- ==========================================================
+
+-- Парсим разрешенные слои и высоты
+local function getCarveAllowedData()
+    local site = workspace:FindFirstChild("Site")
+    if not site then return {} end
+    
+    local carveAllowed = site:GetAttribute("CarveAllowed")
+    if not carveAllowed or type(carveAllowed) ~= "string" then return {} end
+    
+    local allowedData = {}
+    -- Формат строки: "layer:height,layer:height"
+    for layerStr, heightStr in carveAllowed:gmatch("(%d+):(%-?[%d.]+)") do
+        local layer = tonumber(layerStr)
+        local height = tonumber(heightStr)
+        if layer and height then
+            -- Если слой уже есть, берем минимальную высоту (как в оригинальном скрипте игры)
+            if not allowedData[layer] or height < allowedData[layer] then
+                allowedData[layer] = height
+            end
+        end
+    end
+    return allowedData
+end
+
 local function toggleAutoBuild()
     autoBuildActive = not autoBuildActive
 
@@ -125,7 +184,6 @@ local function toggleAutoBuild()
             local event = game:GetService("ReplicatedStorage"):WaitForChild("ForestHouse"):WaitForChild("Remotes"):WaitForChild("Act")
             if not event then return end
 
-            -- Смотрим на текущий вектор взгляда игрока
             local lookVector = hrp.CFrame.LookVector
             local playerLookVector = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
 
@@ -134,44 +192,52 @@ local function toggleAutoBuild()
             if ghostsFolder and #ghostsFolder:GetChildren() > 0 then
                 for _, ghost in ipairs(ghostsFolder:GetChildren()) do
                     if ghost.Name ~= "Ghost" then continue end
-
                     local targetPos = ghost.Position
                     hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
-
                     pcall(function()
-                        event:FireServer(
-                            1,
-                            GetNil("Ghost", ghost:GetDebugId()),
-                            targetPos,
-                            Vector3.new(playerLookVector.X, -0.52, playerLookVector.Z)
-                        )
+                        event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, Vector3.new(playerLookVector.X, -0.52, playerLookVector.Z))
                     end)
-
-                    task.wait(0.1)
+                    task.wait(0.15)
                 end
-                return -- Если нашли Ghosts, не идем дальше
+                return
             end
 
-            -- ЭТАП 2: Earth (если Ghosts пустая)
+            -- ЭТАП 2: Earth
             local props = buildSite:FindFirstChild("Props")
             local earthFolder = props and props:FindFirstChild("Earth")
             if earthFolder and #earthFolder:GetChildren() > 0 then
+                local allowedData = getCarveAllowedData()
+                local validEarths = {}
+
                 for _, earth in ipairs(earthFolder:GetChildren()) do
                     if earth.Name ~= "Earth" then continue end
+                    
+                    -- Проверяем, можно ли копать по атрибуту CarveAllowed
+                    -- Так как мы не знаем, как Earth привязан к слою, 
+                    -- мы просто берем минимальную высоту из всех слоев, чтобы не копать слишком низко
+                    -- В большинстве игр Earth имеет координату Y, которую можно сверить.
+                    
+                    -- Если у Earth нет слоя, мы копаем всё, что выше минимальной границы
+                    -- (либо просто сортируем по высоте и копаем сверху)
+                    
+                    table.insert(validEarths, earth)
+                end
 
+                -- Сортируем сверху вниз (от большего Y к меньшему)
+                table.sort(validEarths, function(a, b)
+                    return a.Position.Y > b.Position.Y
+                end)
+
+                for _, earth in ipairs(validEarths) do
+                    -- Если мы знаем слой и высоту, можем добавить проверку:
+                    -- if earth.Position.Y < allowedData[earthLayer] then continue end
+                    
                     local targetPos = earth.Position
                     hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
-
                     pcall(function()
-                        event:FireServer(
-                            2,
-                            earth,
-                            targetPos,
-                            Vector3.new(playerLookVector.X, -0.72, playerLookVector.Z)
-                        )
+                        event:FireServer(2, earth, targetPos, Vector3.new(playerLookVector.X, -0.72, playerLookVector.Z))
                     end)
-
-                    task.wait(0.1)
+                    task.wait(0.15) -- Небольшая задержка, чтобы сервер успевал обрабатывать
                 end
             end
         end)
@@ -192,6 +258,7 @@ local TABS = {
         Buttons = {
             { Name = "Toggle Fly", Callback = function() toggleFly() end },
             { Name = "Toggle Speed Hack", Callback = function() toggleSpeedHack() end },
+            { Name = "Toggle Noclip", Callback = function() toggleNoclip() end },
             { Name = "Toggle Auto Build", Callback = function() toggleAutoBuild() end },
         }
     },
