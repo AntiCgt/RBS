@@ -34,6 +34,7 @@ local autoBuildConnection = nil
 local noClipActive = false
 local noclipConnection = nil
 local autoBuildThread = nil
+local blockedEarths = {}
 
 -- ==========================================================
 -- FUNCTIONS
@@ -172,13 +173,11 @@ local function toggleAutoBuild()
     autoBuildActive = not autoBuildActive
 
     if autoBuildActive then
-        -- Если старый поток ещё жив, убиваем его
         if autoBuildThread then
             task.cancel(autoBuildThread)
             autoBuildThread = nil
         end
 
-        -- Запускаем новый поток
         autoBuildThread = task.spawn(function()
             while autoBuildActive do
                 local char = LP.Character
@@ -232,7 +231,10 @@ local function toggleAutoBuild()
                         local validEarths = {}
                         for _, earth in ipairs(earthFolder:GetChildren()) do
                             if earth.Name == "Earth" then
-                                table.insert(validEarths, earth)
+                                -- Пропускаем те, что уже в черном списке
+                                if not blockedEarths[earth] then
+                                    table.insert(validEarths, earth)
+                                end
                             end
                         end
 
@@ -252,13 +254,24 @@ local function toggleAutoBuild()
 
                             event:FireServer(2, earth, targetPos, fireLookVector)
                             
+                            -- Ждем исчезновения, но недолго (2 секунды)
                             local timeout = 0
-                            while autoBuildActive and earth.Parent and timeout < 5 do
+                            local destroyed = false
+                            while autoBuildActive and earth.Parent and timeout < 2 do
                                 task.wait(0.1)
                                 timeout += 0.1
                             end
-                            task.wait(0.2)
+                            
+                            -- Если блок не исчез — значит, копать нельзя, добавляем в черный список
+                            if earth.Parent then
+                                blockedEarths[earth] = true
+                                -- Небольшая пауза, чтобы не спамить
+                                task.wait(0.1)
+                            else
+                                task.wait(0.2) -- Успешно скопали
+                            end
                         else
+                            -- Все блоки в черном списке, ждем
                             task.wait(0.5)
                         end
                     else
@@ -268,7 +281,6 @@ local function toggleAutoBuild()
             end
         end)
     else
-        -- Выключаем: отменяем поток
         if autoBuildThread then
             task.cancel(autoBuildThread)
             autoBuildThread = nil
