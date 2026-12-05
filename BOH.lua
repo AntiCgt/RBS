@@ -119,33 +119,60 @@ local function toggleAutoBuild()
             if not char or not char:FindFirstChild("HumanoidRootPart") then return end
             local hrp = char.HumanoidRootPart
 
-            local ghostsFolder = workspace:FindFirstChild("BuildSite") and workspace.BuildSite:FindFirstChild("Ghosts")
-            if not ghostsFolder then return end
+            local buildSite = workspace:FindFirstChild("BuildSite")
+            if not buildSite then return end
 
             local event = game:GetService("ReplicatedStorage"):WaitForChild("ForestHouse"):WaitForChild("Remotes"):WaitForChild("Act")
             if not event then return end
 
-            for _, ghost in ipairs(ghostsFolder:GetChildren()) do
-                if ghost.Name ~= "Ghost" then continue end
+            -- Смотрим на текущий вектор взгляда игрока
+            local lookVector = hrp.CFrame.LookVector
+            local playerLookVector = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
 
-                local targetPos = ghost.Position
-                local lookVector = hrp.CFrame.LookVector
-                local playerLookVector = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
+            -- ЭТАП 1: Ghosts
+            local ghostsFolder = buildSite:FindFirstChild("Ghosts")
+            if ghostsFolder and #ghostsFolder:GetChildren() > 0 then
+                for _, ghost in ipairs(ghostsFolder:GetChildren()) do
+                    if ghost.Name ~= "Ghost" then continue end
 
-                -- Телепортируемся к призраку
-                hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
+                    local targetPos = ghost.Position
+                    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
 
-                -- Отправляем ивент
-                pcall(function()
-                    event:FireServer(
-                        1,
-                        GetNil("Ghost", ghost:GetDebugId()),
-                        targetPos,
-                        Vector3.new(playerLookVector.X, -0.52, playerLookVector.Z)
-                    )
-                end)
+                    pcall(function()
+                        event:FireServer(
+                            1,
+                            GetNil("Ghost", ghost:GetDebugId()),
+                            targetPos,
+                            Vector3.new(playerLookVector.X, -0.52, playerLookVector.Z)
+                        )
+                    end)
 
-                task.wait(0.1)
+                    task.wait(0.1)
+                end
+                return -- Если нашли Ghosts, не идем дальше
+            end
+
+            -- ЭТАП 2: Earth (если Ghosts пустая)
+            local props = buildSite:FindFirstChild("Props")
+            local earthFolder = props and props:FindFirstChild("Earth")
+            if earthFolder and #earthFolder:GetChildren() > 0 then
+                for _, earth in ipairs(earthFolder:GetChildren()) do
+                    if earth.Name ~= "Earth" then continue end
+
+                    local targetPos = earth.Position
+                    hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos + playerLookVector)
+
+                    pcall(function()
+                        event:FireServer(
+                            2,
+                            earth,
+                            targetPos,
+                            Vector3.new(playerLookVector.X, -0.72, playerLookVector.Z)
+                        )
+                    end)
+
+                    task.wait(0.1)
+                end
             end
         end)
     else
