@@ -171,84 +171,105 @@ local function toggleAutoBuild()
     autoBuildActive = not autoBuildActive
 
     if autoBuildActive then
-        autoBuildConnection = RunService.Heartbeat:Connect(function()
-            if not autoBuildActive then return end
+        -- Запускаем в отдельном потоке, чтобы не блокировать Heartbeat
+        task.spawn(function()
+            while autoBuildActive do
+                local char = LP.Character
+                if not char or not char:FindFirstChild("HumanoidRootPart") then
+                    task.wait(0.5)
+                    continue
+                end
+                local hrp = char.HumanoidRootPart
 
-            local char = LP.Character
-            if not char or not char:FindFirstChild("HumanoidRootPart") then return end
-            local hrp = char.HumanoidRootPart
+                local buildSite = workspace:FindFirstChild("BuildSite")
+                if not buildSite then task.wait(0.5) continue end
 
-            local buildSite = workspace:FindFirstChild("BuildSite")
-            if not buildSite then return end
+                local event = game:GetService("ReplicatedStorage"):WaitForChild("ForestHouse"):WaitForChild("Remotes"):WaitForChild("Act")
+                if not event then task.wait(0.5) continue end
 
-            local event = game:GetService("ReplicatedStorage"):WaitForChild("ForestHouse"):WaitForChild("Remotes"):WaitForChild("Act")
-            if not event then return end
+                -- ЭТАП 1: Ghosts
+                local ghostsFolder = buildSite:FindFirstChild("Ghosts")
+                local ghostList = {}
+                if ghostsFolder then
+                    for _, g in ipairs(ghostsFolder:GetChildren()) do
+                        if g.Name == "Ghost" then
+                            table.insert(ghostList, g)
+                        end
+                    end
+                end
 
-            -- ЭТАП 1: Ghosts
-            local ghostsFolder = buildSite:FindFirstChild("Ghosts")
-            if ghostsFolder and #ghostsFolder:GetChildren() > 0 then
-                for _, ghost in ipairs(ghostsFolder:GetChildren()) do
-                    if ghost.Name ~= "Ghost" then continue end
-                    
+                if #ghostList > 0 then
+                    -- Берем одного призрака
+                    local ghost = ghostList[1]
                     local targetPos = ghost.Position
-                    -- Смотрим прямо на призрака (чуть выше, чтобы не смотреть в пол)
-                    local lookAt = CFrame.new(targetPos + Vector3.new(0, 3, 0), targetPos)
-                    hrp.CFrame = lookAt
-                    
-                    -- Вектор взгляда для ивента (направление от игрока к призраку)
-                    local lookDir = (targetPos - hrp.Position).Unit
-                    local fireLookVector = Vector3.new(lookDir.X, -0.52, lookDir.Z)
-
-                    pcall(function()
-                        event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, fireLookVector)
-                    end)
-                    task.wait(0.15)
-                end
-                return
-            end
-
-            -- ЭТАП 2: Earth
-            local props = buildSite:FindFirstChild("Props")
-            local earthFolder = props and props:FindFirstChild("Earth")
-            if earthFolder and #earthFolder:GetChildren() > 0 then
-                local validEarths = {}
-
-                for _, earth in ipairs(earthFolder:GetChildren()) do
-                    if earth.Name ~= "Earth" then continue end
-                    table.insert(validEarths, earth)
-                end
-
-                -- Сортируем сверху вниз (от большего Y к меньшему)
-                table.sort(validEarths, function(a, b)
-                    return a.Position.Y > b.Position.Y
-                end)
-
-                for _, earth in ipairs(validEarths) do
-                    local targetPos = earth.Position
-                    
-                    -- 1. Ставим персонажа чуть выше блока
                     local teleportPos = targetPos + Vector3.new(0, 3, 0)
                     
-                    -- 2. Заставляем персонажа смотреть ПРЯМО НА БЛОК
+                    -- Телепорт и взгляд на цель
                     hrp.CFrame = CFrame.new(teleportPos, targetPos)
                     
-                    -- 3. Вычисляем вектор направления взгляда для ивента
                     local lookDir = (targetPos - teleportPos).Unit
-                    -- Для Earth в прошлом скрипте Y был -0.72
-                    local fireLookVector = Vector3.new(lookDir.X, -0.72, lookDir.Z)
+                    local fireLookVector = Vector3.new(lookDir.X, -0.52, lookDir.Z)
 
-                    pcall(function()
-                        event:FireServer(2, earth, targetPos, fireLookVector)
-                    end)
-                    task.wait(0.15)
+                    event:FireServer(1, GetNil("Ghost", ghost:GetDebugId()), targetPos, fireLookVector)
+                    
+                    -- Ждем, пока призрак исчезнет (значит сервер обработал)
+                    local timeout = 0
+                    while autoBuildActive and ghost.Parent and timeout < 30 do
+                        task.wait(0.1)
+                        timeout += 0.1
+                    end
+                    task.wait(0.2) -- Небольшая пауза после успешного копания
+                else
+                    -- ЭТАП 2: Earth
+                    local props = buildSite:FindFirstChild("Props")
+                    local earthFolder = props and props:FindFirstChild("Earth")
+                    
+                    if earthFolder then
+                        local validEarths = {}
+                        for _, earth in ipairs(earthFolder:GetChildren()) do
+                            if earth.Name == "Earth" then
+                                table.insert(validEarths, earth)
+                            end
+                        end
+
+                        if #validEarths > 0 then
+                            -- Сортируем сверху вниз
+                            table.sort(validEarths, function(a, b)
+                                return a.Position.Y > b.Position.Y
+                            end)
+
+                            -- Берем ТОЛЬКО ОДИН верхний блок
+                            local earth = validEarths[1]
+                            local targetPos = earth.Position
+                            local teleportPos = targetPos + Vector3.new(0, 3, 0)
+                            
+                            -- Телепорт и взгляд на цель
+                            hrp.CFrame = CFrame.new(teleportPos, targetPos)
+                            
+                            local lookDir = (targetPos - teleportPos).Unit
+                            local fireLookVector = Vector3.new(lookDir.X, -0.72, lookDir.Z)
+
+                            event:FireServer(2, earth, targetPos, fireLookVector)
+                            
+                            -- Ждем, пока блок исчезнет (или таймаут)
+                            local timeout = 0
+                            while autoBuildActive and earth.Parent and timeout < 5 do
+                                task.wait(0.1)
+                                timeout += 0.1
+                            end
+                            task.wait(0.2)
+                        else
+                            -- Нет блоков, ждем
+                            task.wait(0.5)
+                        end
+                    else
+                        task.wait(0.5)
+                    end
                 end
             end
         end)
     else
-        if autoBuildConnection then
-            autoBuildConnection:Disconnect()
-            autoBuildConnection = nil
-        end
+        -- Просто флаг выключается, поток сам завершится
     end
 end
 
