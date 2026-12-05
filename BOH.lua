@@ -169,6 +169,7 @@ local function getCarveAllowedData()
     return allowedData
 end
 
+
 local function toggleAutoBuild()
     autoBuildActive = not autoBuildActive
 
@@ -179,6 +180,7 @@ local function toggleAutoBuild()
         end
 
         blockedEarths = {}
+        skippedLayers = {}
 
         autoBuildThread = task.spawn(function()
             while autoBuildActive do
@@ -241,53 +243,38 @@ local function toggleAutoBuild()
                             -- Группируем блоки по высоте (слоям)
                             local layers = {}
                             for _, earth in ipairs(allEarths) do
-                                local y = math.round(earth.Position.Y * 10) / 10 -- Округляем до 0.1
+                                local y = math.round(earth.Position.Y * 10) / 10
                                 if not layers[y] then
                                     layers[y] = {}
                                 end
                                 table.insert(layers[y], earth)
                             end
 
-                            -- Выводим в лог количество блоков в каждом слое (сверху вниз)
+                            -- Сортируем слои сверху вниз
                             local sortedYs = {}
                             for y in pairs(layers) do
                                 table.insert(sortedYs, y)
                             end
                             table.sort(sortedYs, function(a, b) return a > b end)
 
-                            print("=== СЛОИ EARTH ===")
+                            -- Ищем первый слой с большим количеством блоков, который мы еще не пропустили
+                            local targetLayerY = nil
                             for _, y in ipairs(sortedYs) do
-                                print(string.format("Слой Y=%.1f: %d блоков", y, #layers[y]))
-                            end
-                            print("==================")
-
-                            -- Находим первый доступный слой (игнорируя заблокированные)
-                            local currentLayerY = nil
-                            local candidates = {}
-                            
-                            for _, y in ipairs(sortedYs) do
-                                local layerBlocks = layers[y]
-                                -- Проверяем, есть ли в этом слое незаблокированные блоки
-                                local hasUnblocked = false
-                                for _, earth in ipairs(layerBlocks) do
-                                    if not blockedEarths[earth] then
-                                        hasUnblocked = true
-                                        break
-                                    end
-                                end
+                                -- Пропускаем слои, которые уже были пропущены
+                                if skippedLayers[y] then continue end
                                 
-                                if hasUnblocked then
-                                    currentLayerY = y
-                                    for _, earth in ipairs(layerBlocks) do
-                                        if not blockedEarths[earth] then
-                                            table.insert(candidates, earth)
-                                        end
-                                    end
+                                local count = #layers[y]
+                                -- Ищем слой с количеством блоков больше 10 (основной слой)
+                                -- Если слой маленький (1-5 блоков), скорее всего, это остатки, которые нельзя копать
+                                if count >= 10 then
+                                    targetLayerY = y
                                     break
                                 end
                             end
 
-                            if #candidates > 0 then
+                            if targetLayerY then
+                                local candidates = layers[targetLayerY]
+                                
                                 -- Вычисляем центр поля
                                 local sumX, sumZ = 0, 0
                                 for _, earth in ipairs(candidates) do
@@ -296,12 +283,13 @@ local function toggleAutoBuild()
                                 end
                                 local centerX = sumX / #candidates
                                 local centerZ = sumZ / #candidates
-                                local centerPos = Vector3.new(centerX, currentLayerY, centerZ)
+                                local centerPos = Vector3.new(centerX, targetLayerY, centerZ)
 
                                 -- Находим ближайший блок к центру
                                 local closestEarth = nil
                                 local minDist = math.huge
                                 for _, earth in ipairs(candidates) do
+                                    if blockedEarths[earth] then continue end
                                     local dist = (earth.Position - centerPos).Magnitude
                                     if dist < minDist then
                                         minDist = dist
@@ -327,32 +315,21 @@ local function toggleAutoBuild()
                                     end
                                     
                                     if closestEarth.Parent then
+                                        -- Блок не исчез — значит, нельзя копать. 
+                                        -- Добавляем в черный список и ПРОПУСКАЕМ ВЕСЬ СЛОЙ
                                         blockedEarths[closestEarth] = true
-                                        task.wait(0.1)
+                                        skippedLayers[targetLayerY] = true
+                                        print(string.format("[AutoBuild] Не удалось копнуть блок на слое Y=%.1f. Пропускаем слой.", targetLayerY))
                                     else
                                         task.wait(0.1)
                                     end
+                                else
+                                    -- На этом слое все блоки в черном списке, пропускаем его
+                                    skippedLayers[targetLayerY] = true
                                 end
                             else
-                                -- Все блоки на верхнем слое заблокированы, опускаемся ниже
-                                local highestBlockedY = -math.huge
-                                for earth in pairs(blockedEarths) do
-                                    if earth and earth.Parent then
-                                        highestBlockedY = math.max(highestBlockedY, earth.Position.Y)
-                                    end
-                                end
-                                
-                                if highestBlockedY > -math.huge then
-                                    local newBlocked = {}
-                                    for earth in pairs(blockedEarths) do
-                                        if earth and earth.Parent and earth.Position.Y >= highestBlockedY - 0.5 then
-                                            newBlocked[earth] = true
-                                        end
-                                    end
-                                    blockedEarths = newBlocked
-                                end
-                                
-                                task.wait(0.5)
+                                -- Все слои с большим количеством блоков пройдены
+                                task.wait(1)
                             end
                         else
                             task.wait(0.5)
