@@ -27,6 +27,7 @@ local CONFIG = {
 
 local BITE_TIMEOUT = 60
 local BUCKET_WAIT_TIMEOUT = 25
+local POST_TP_COOLDOWN = 5
 
 -- ==========================================================
 -- STATES
@@ -758,13 +759,9 @@ local function teleportNearCounter(counter)
 	return teleportTo(standPos)
 end
 
-local function invokeSellQuoteWithRetry(fishFlow, counter, maxAttempts)
+local function invokeSellQuoteWithRetry(fishFlow, maxAttempts)
 	maxAttempts = maxAttempts or 6
 	for attempt = 1, maxAttempts do
-		if counter then
-			teleportNearCounter(counter)
-			task.wait(0.35)
-		end
 		print(string.format("[SellCage] Invoking FishFlow('SellQuote') (attempt %d/%d)...", attempt, maxAttempts))
 		local okQuote, quoteRes = pcall(function()
 			return fishFlow:InvokeServer("SellQuote")
@@ -772,18 +769,11 @@ local function invokeSellQuoteWithRetry(fishFlow, counter, maxAttempts)
 
 		local errKey = okQuote and getErrorKey(quoteRes) or nil
 		if not okQuote then
-			warn("[SellCage] SellQuote pcall error:", tostring(quoteRes))
-			task.wait(1.5)
-		elseif errKey == "TOO_FAST" then
-			local waitSec = 1.5 + (attempt - 1) * 0.4
-			warn(string.format("[SellCage] SellQuote returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
-			task.wait(waitSec)
-		elseif errKey == "TOO_FAR" then
-			warn("[SellCage] SellQuote returned TOO_FAR -> re-teleporting closer to Col_Counter...")
-			if counter then
-				teleportTo(counter:GetPivot().Position + Vector3.new(0, 2, 2))
-			end
-			task.wait(1.0)
+			warn("[SellCage] SellQuote pcall error -> staying put and retrying in 5s:", tostring(quoteRes))
+			task.wait(POST_TP_COOLDOWN)
+		elseif errKey then
+			warn(string.format("[SellCage] SellQuote returned '%s' -> staying put and retrying in 5s...", tostring(errKey)))
+			task.wait(POST_TP_COOLDOWN)
 		else
 			print("[SellCage] SellQuote received -> type:", type(quoteRes), "keys:", describeTableKeys(quoteRes))
 			return true, quoteRes
@@ -794,36 +784,21 @@ local function invokeSellQuoteWithRetry(fishFlow, counter, maxAttempts)
 	return false, nil
 end
 
-local function invokeSellAllWithRetry(fishFlow, counter, ids, maxAttempts)
+local function invokeSellAllWithRetry(fishFlow, ids, maxAttempts)
 	maxAttempts = maxAttempts or 6
-	local sellActionName = "SellAll"
 	for attempt = 1, maxAttempts do
-		if counter then
-			teleportNearCounter(counter)
-			task.wait(0.35)
-		end
-		print(string.format("[SellCage] Invoking FishFlow('%s', %d IDs, {}) (attempt %d/%d)...", sellActionName, #ids, attempt, maxAttempts))
+		print(string.format("[SellCage] Invoking FishFlow('SellAll', %d IDs, {}) (attempt %d/%d)...", #ids, attempt, maxAttempts))
 		local okSell, sellRes = pcall(function()
-			return fishFlow:InvokeServer(sellActionName, ids, {})
+			return fishFlow:InvokeServer("SellAll", ids, {})
 		end)
 
 		local errKey = okSell and getErrorKey(sellRes) or nil
 		if not okSell then
-			warn("[SellCage] SellAll pcall error:", tostring(sellRes))
-			task.wait(1.5)
-		elseif errKey == "TOO_FAR" then
-			warn("[SellCage] SellAll returned TOO_FAR -> staying at Col_Counter and retrying...")
-			if counter then
-				teleportTo(counter:GetPivot().Position + Vector3.new(0, 2, 2))
-			end
-			task.wait(1.0)
-		elseif errKey == "TOO_FAST" then
-			local waitSec = 1.5 + (attempt - 1) * 0.4
-			warn(string.format("[SellCage] SellAll returned TOO_FAST -> waiting %.1fs before retry...", waitSec))
-			task.wait(waitSec)
+			warn("[SellCage] SellAll pcall error -> staying put and retrying in 5s:", tostring(sellRes))
+			task.wait(POST_TP_COOLDOWN)
 		elseif errKey then
-			warn(string.format("[SellCage] SellAll returned error key '%s' -> keys: %s", tostring(errKey), describeTableKeys(sellRes)))
-			task.wait(1.0)
+			warn(string.format("[SellCage] SellAll returned '%s' -> staying put and retrying in 5s...", tostring(errKey)))
+			task.wait(POST_TP_COOLDOWN)
 		else
 			print("[SellCage] SellAll result -> ok:", okSell, "res:", describeTableKeys(sellRes))
 			return true, sellRes
@@ -864,17 +839,19 @@ local function runSellCageFlow(returnCFrame)
 		print(string.format("[SellCage] Found Col_Counter (%s) at (%.2f, %.2f, %.2f)",
 			counter:GetFullName(), counterPos.X, counterPos.Y, counterPos.Z))
 		teleportNearCounter(counter)
-		task.wait(0.8)
 	else
 		warn("[SellCage] Workspace.Map.Village.FishMarket.Collision.Col_Counter not found.")
 	end
+
+	print(string.format("[SellCage] Post-TP cooldown %ds before SellQuote...", POST_TP_COOLDOWN))
+	task.wait(POST_TP_COOLDOWN)
 
 	if not fishFlow then
 		warn("[SellCage] Remotes.FishFlow not found.")
 		return false
 	end
 
-	local okQuote, quoteRes = invokeSellQuoteWithRetry(fishFlow, counter, 6)
+	local okQuote, quoteRes = invokeSellQuoteWithRetry(fishFlow, 6)
 	if not okQuote or type(quoteRes) ~= "table" then
 		warn("[SellCage] Could not get valid SellQuote response.")
 		return false
@@ -890,7 +867,10 @@ local function runSellCageFlow(returnCFrame)
 	end
 
 	if #ids > 0 then
-		local soldOk = invokeSellAllWithRetry(fishFlow, counter, ids, 6)
+		print(string.format("[SellCage] Waiting %ds before SellAll...", POST_TP_COOLDOWN))
+		task.wait(POST_TP_COOLDOWN)
+
+		local soldOk = invokeSellAllWithRetry(fishFlow, ids, 6)
 		if not soldOk then
 			warn("[SellCage] SellAll failed — staying at counter, not teleporting back yet.")
 			return false
