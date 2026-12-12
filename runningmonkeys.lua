@@ -548,15 +548,22 @@ local TABS = {
 }
 
 -- ==========================================================
--- GUI CREATION
+-- GUI CREATION (безопасная инициализация без падения на gethui)
 -- ==========================================================
-local OLD = CoreGui:FindFirstChild("LaconicMenu") or LP.PlayerGui:FindFirstChild("LaconicMenu")
-if OLD then OLD:Destroy() end
+local parentGui = CoreGui
+if type(gethui) == "function" then
+    local ok, res = pcall(gethui)
+    if ok and res then
+        parentGui = res
+    end
+end
 
-local parentGui = (gethui and gethui()) or CoreGui
 if not pcall(function() local f = Instance.new("Folder"); f.Parent = parentGui; f:Destroy() end) then
     parentGui = LP:WaitForChild("PlayerGui")
 end
+
+local OLD = parentGui:FindFirstChild("LaconicMenu") or CoreGui:FindFirstChild("LaconicMenu") or LP.PlayerGui:FindFirstChild("LaconicMenu")
+if OLD then OLD:Destroy() end
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "LaconicMenu"
@@ -636,4 +643,253 @@ end)
 
 local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.fromOffset(32, 32)
-closeBtn.Position = UDim2.new(1, -40, 0.5, -1
+closeBtn.Position = UDim2.new(1, -40, 0.5, -16)
+closeBtn.BackgroundColor3 = CONFIG.BgColor
+closeBtn.Text = "X"
+closeBtn.TextColor3 = CONFIG.TextColor
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.BorderSizePixel = 0
+closeBtn.AutoButtonColor = false
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+closeBtn.MouseEnter:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(60, 30, 30), TextColor3 = Color3.fromRGB(255, 100, 100)}):Play()
+end)
+closeBtn.MouseLeave:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.BgColor, TextColor3 = CONFIG.TextColor}):Play()
+end)
+
+local floatBtn = Instance.new("TextButton")
+floatBtn.Name = "FloatBtn"
+floatBtn.Size = UDim2.fromOffset(48, 48)
+floatBtn.AnchorPoint = Vector2.new(1, 0)
+floatBtn.Position = UDim2.new(1, -20, 0, 20)
+floatBtn.BackgroundColor3 = CONFIG.PanelColor
+floatBtn.Text = "🐵"
+floatBtn.TextColor3 = CONFIG.AccentColor
+floatBtn.Font = Enum.Font.GothamBold
+floatBtn.TextSize = 24
+floatBtn.BorderSizePixel = 0
+floatBtn.AutoButtonColor = false
+floatBtn.Visible = false
+floatBtn.Parent = screenGui
+Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(1, 0)
+
+local floatStroke = Instance.new("UIStroke")
+floatStroke.Color = CONFIG.LineColor
+floatStroke.Thickness = 1
+floatStroke.Parent = floatBtn
+
+minimizeBtn.MouseButton1Click:Connect(function()
+    main.Visible = false
+    floatBtn.Visible = true
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    isKilling = false
+    isSpammingLMB = false
+    setESPEnabled(false)
+    screenGui:Destroy()
+end)
+
+floatBtn.MouseButton1Click:Connect(function()
+    main.Visible = true
+    floatBtn.Visible = false
+end)
+
+do
+    local dragging, dragStart, startPos
+    floatBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = floatBtn.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            floatBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+do
+    local dragging, dragStart, startPos
+    topBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = main.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0.28, 0, 1, -36)
+sidebar.Position = UDim2.new(0, 0, 0, 36)
+sidebar.BackgroundColor3 = CONFIG.SideColor
+sidebar.BorderSizePixel = 0
+sidebar.Parent = main
+
+local content = Instance.new("ScrollingFrame")
+content.Name = "Content"
+content.Size = UDim2.new(1 - sidebar.Size.X.Scale, -sidebar.Size.X.Offset, 1, -36)
+content.Position = UDim2.new(sidebar.Size.X.Scale, sidebar.Size.X.Offset, 0, 36)
+content.BackgroundColor3 = CONFIG.BgColor
+content.BorderSizePixel = 0
+content.ScrollBarThickness = 3
+content.ScrollBarImageColor3 = CONFIG.AccentColor
+content.CanvasSize = UDim2.new(0, 0, 0, 0)
+content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.Parent = main
+
+local contentPadding = Instance.new("UIPadding")
+contentPadding.PaddingTop = UDim.new(0, 12)
+contentPadding.PaddingLeft = UDim.new(0, 12)
+contentPadding.PaddingRight = UDim.new(0, 12)
+contentPadding.Parent = content
+
+local contentLayout = Instance.new("UIListLayout")
+contentLayout.Padding = UDim.new(0, 8)
+contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+contentLayout.Parent = content
+
+local tabButtons = {}
+local tabPages = {}
+
+local function createButton(parent, info)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 36)
+    btn.BackgroundColor3 = CONFIG.PanelColor
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.BorderSizePixel = 0
+    btn.Parent = parent
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+    local strokeBtn = Instance.new("UIStroke")
+    strokeBtn.Color = CONFIG.LineColor
+    strokeBtn.Thickness = 1
+    strokeBtn.Parent = btn
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -16, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = info.Name
+    lbl.TextColor3 = CONFIG.TextColor
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 13
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = btn
+
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(32, 32, 32)}):Play()
+        TweenService:Create(strokeBtn, TweenInfo.new(0.12), {Color = CONFIG.AccentColor}):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = CONFIG.PanelColor}):Play()
+        TweenService:Create(strokeBtn, TweenInfo.new(0.12), {Color = CONFIG.LineColor}):Play()
+    end)
+    btn.MouseButton1Click:Connect(function()
+        local ok, err = pcall(info.Callback or function() end)
+        if not ok then warn("[Menu] Callback error: " .. tostring(err)) end
+    end)
+    return btn
+end
+
+local function showTab(index)
+    for i, page in pairs(tabPages) do
+        page.Visible = (i == index)
+    end
+    for i, btn in pairs(tabButtons) do
+        local selected = (i == index)
+        TweenService:Create(btn, TweenInfo.new(0.12), {
+            BackgroundColor3 = selected and Color3.fromRGB(30, 30, 30) or CONFIG.SideColor,
+            TextColor3 = selected and CONFIG.TextColor or CONFIG.DimText,
+        }):Play()
+        if btn:FindFirstChild("Indicator") then
+            btn.Indicator.BackgroundTransparency = selected and 0 or 1
+        end
+    end
+end
+
+for i, tabInfo in ipairs(TABS) do
+    local tabBtn = Instance.new("TextButton")
+    tabBtn.Size = UDim2.new(1, -12, 0, 36)
+    tabBtn.Position = UDim2.new(0, 6, 0, 6 + (i - 1) * 42)
+    tabBtn.BackgroundColor3 = CONFIG.SideColor
+    tabBtn.Text = tabInfo.Name
+    tabBtn.TextColor3 = CONFIG.DimText
+    tabBtn.Font = Enum.Font.Gotham
+    tabBtn.TextSize = 13
+    tabBtn.BorderSizePixel = 0
+    tabBtn.AutoButtonColor = false
+    tabBtn.TextXAlignment = Enum.TextXAlignment.Left
+    tabBtn.Parent = sidebar
+    Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 5)
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.Parent = tabBtn
+
+    local indicator = Instance.new("Frame")
+    indicator.Name = "Indicator"
+    indicator.Size = UDim2.new(0, 3, 0, 16)
+    indicator.Position = UDim2.new(0, -6, 0.5, -8)
+    indicator.BackgroundColor3 = CONFIG.AccentColor
+    indicator.BorderSizePixel = 0
+    indicator.BackgroundTransparency = 1
+    indicator.Parent = tabBtn
+    Instance.new("UICorner", indicator).CornerRadius = UDim.new(1, 0)
+
+    tabBtn.MouseEnter:Connect(function()
+        if not tabPages[i].Visible then
+            TweenService:Create(tabBtn, TweenInfo.new(0.12), {TextColor3 = CONFIG.TextColor}):Play()
+        end
+    end)
+    tabBtn.MouseLeave:Connect(function()
+        if not tabPages[i].Visible then
+            TweenService:Create(tabBtn, TweenInfo.new(0.12), {TextColor3 = CONFIG.DimText}):Play()
+        end
+    end)
+    tabBtn.MouseButton1Click:Connect(function() showTab(i) end)
+
+    tabButtons[i] = tabBtn
+
+    local page = Instance.new("Frame")
+    page.Name = "Page_" .. tabInfo.Name
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.Parent = content
+
+    local pageLayout = Instance.new("UIListLayout")
+    pageLayout.Padding = UDim.new(0, 8)
+    pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    pageLayout.Parent = page
+
+    for _, b in ipairs(tabInfo.Buttons or {}) do
+        createButton(page, b)
+    end
+
+    tabPages[i] = page
+end
+
+if #TABS > 0 then showTab(1) end
